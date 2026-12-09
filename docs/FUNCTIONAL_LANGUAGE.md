@@ -114,6 +114,18 @@ Fixed-width integers are separate types with their own operations, so no value c
 
 `word64.from_int(0 - 1)` is `word64.max`, and `int64.add(int64.max, int64.from_int(1))` is an error. The operators `+`, `-` and `*` stay on `Int`. JSON arguments for an `Int64` or `Word64` parameter must already be in range. Native executables do not support `Int64` or `Word64` yet and reject them at build time.
 
+## Reversibility (decided, not implemented yet)
+
+The owner decided these rules on 2026-12-09. The full specification is in [REVERSIBILITY.md](REVERSIBILITY.md).
+
+- Every `Hom` and `Plan` type carries a reversibility grade: `invertible < partial_inverse < logged < compensable < irreversible`. A lower grade is a stronger guarantee.
+- Grades are inferred, like other types. Annotations such as `Plan[logged]<a, b>` are optional upper bounds. Grade variables generalize at `let` and cross module boundaries.
+- Composing plans joins their grades. A stronger grade can stand in for a weaker one.
+- `invert` accepts `Hom` values graded up to `partial_inverse`. A partial inverse may fail on inputs outside the original's image. Inverses come only from a registry of executable inverses, never from injectivity alone.
+- `atomic` accepts plans graded up to `logged` and restores the exact state on failure, with isolation. `saga` runs compensations and may end `Stuck`. `abort` fails the innermost region. A compensable operation never qualifies for `atomic`.
+- A region fails on a runtime error, an `abort`, or a failed `Outcome` left unhandled. Whether an `Outcome` is handled is decided statically. Silently discarding a failure will eventually be a compile-time error.
+- The first version uses modeled resources only (an outbox, a ledger, a shared counter, failure injection). Real files and network come after the laws are tested.
+
 ## Lazy-tail streams
 
 The bundled `@std/stream.df` defines `Stream<a> = Empty | Cons(a, Unit -> Stream<a>)`. A stream node computes its head when constructed and stores its tail in a function. The tail is called only when a consumer advances. Tails are not memoized: advancing the same node more than once recomputes its successor. This is call-by-name for the tail, rather than call-by-need.

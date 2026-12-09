@@ -4,7 +4,7 @@
 
 Release 3.10.0-alpha43, updated 2026-12-09. Status of the items listed here, judged by executable evidence in this repository. It is not a percentage of the roadmap.
 
-**28 tracked items: 18 done, 4 partial, 6 open.** See [progress.svg](progress.svg) or the interactive [progress.html](progress.html) dashboard.
+**29 tracked items: 18 done, 4 partial, 7 open.** See [progress.svg](progress.svg) or the interactive [progress.html](progress.html) dashboard.
 
 | Area | Done | Partial | Open |
 |---|---:|---:|---:|
@@ -12,7 +12,7 @@ Release 3.10.0-alpha43, updated 2026-12-09. Status of the items listed here, jud
 | [Execution engines](#execution-engines) | 5 | 0 | 1 |
 | [Self-hosting compiler](#self-hosting-compiler) | 2 | 0 | 2 |
 | [Tooling](#tooling) | 4 | 0 | 1 |
-| [Semantics and verification](#semantics-and-verification) | 1 | 1 | 1 |
+| [Semantics and verification](#semantics-and-verification) | 1 | 1 | 2 |
 | [Systems (experimental)](#systems-experimental) | 0 | 3 | 1 |
 
 ## Core language
@@ -73,6 +73,7 @@ Specifications and checked evidence.
 | Finite core specification | done | [`docs/CORE_SPEC_1_0.md`](../docs/CORE_SPEC_1_0.md) | — |
 | Lean proofs of selected finite models | partial | [`proofs/Core.lean`](../proofs/Core.lean) | Requires a Lean toolchain to check. |
 | Refinement from model to implementation | open | — | — |
+| Reversibility grades, invert, atomic and saga | open | — | Decided 2026-12-09 in docs/REVERSIBILITY.md. Stage 1: grades in Hom/Plan types, no evaluation change. |
 
 ## Systems (experimental)
 

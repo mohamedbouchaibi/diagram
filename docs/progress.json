@@ -175,6 +175,12 @@
           "status": "open",
           "evidence": "",
           "next": ""
+        },
+        {
+          "item": "Reversibility grades, invert, atomic and saga",
+          "status": "open",
+          "evidence": "",
+          "next": "Decided 2026-12-09 in docs/REVERSIBILITY.md. Stage 1: grades in Hom/Plan types, no evaluation change."
         }
       ]
     },
