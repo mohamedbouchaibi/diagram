@@ -53,46 +53,321 @@ def _upper_table():
 
 RUNTIME = r'''
 #define DIAGRAM_TEXT_LIMIT ((size_t)16 * 1024 * 1024)
+#define DIAGRAM_SLAB_SIZE ((size_t)65536)
+#define DIAGRAM_GC_MIN_STEP ((size_t)512 * 1024)
+
+typedef struct TextAllocHdr {
+  struct TextAllocHdr *next;
+  size_t bytes;
+  size_t used;
+  size_t cap;
+  unsigned char is_chunk;
+  unsigned char in_scope;
+  unsigned char keep;
+} TextAllocHdr;
+
 typedef struct TextRope TextRope;
-typedef struct { const unsigned char *s; size_t len; const TextRope *rope; } TextRef;
+typedef struct {
+  const unsigned char *s;
+  size_t len;
+  const TextRope *rope;
+  TextAllocHdr *owner;
+} TextRef;
 struct TextRope { TextRef left; TextRef right; };
-typedef struct { int64_t n; const unsigned char *s; size_t len; const TextRope *rope; } Value;
+typedef struct {
+  int64_t n;
+  const unsigned char *s;
+  size_t len;
+  const TextRope *rope;
+  TextAllocHdr *owner;
+} Value;
 #define DIAGRAM_MAYBE_UNUSED __attribute__((unused))
 
+typedef struct {
+  const unsigned char *s;
+  size_t len;
+  int64_t index;
+  size_t pos;
+  TextAllocHdr *owner;
+} TextCursor;
+static _Thread_local TextCursor diagram_cursor = {NULL, 0, 0, 0, NULL};
+
+static _Thread_local TextAllocHdr *diagram_arena_head = NULL;
+static _Thread_local size_t diagram_arena_bytes = 0;
+static _Thread_local size_t diagram_gc_since = 0;
+static _Thread_local size_t diagram_gc_limit = DIAGRAM_GC_MIN_STEP;
+static _Thread_local TextAllocHdr *diagram_slab_hdr = NULL;
 static _Thread_local unsigned char *diagram_slab = NULL;
 static _Thread_local size_t diagram_slab_left = 0;
 
-static inline DIAGRAM_MAYBE_UNUSED int text_alloc_raw(size_t size, size_t *memory, void **out) {
+static inline DIAGRAM_MAYBE_UNUSED TextAllocHdr *text_gc_enter(unsigned depth) {
+  return depth ? diagram_arena_head : NULL;
+}
+
+static inline DIAGRAM_MAYBE_UNUSED int text_alloc_raw(size_t size, size_t *memory, void **out, TextAllocHdr **owner_out) {
   size_t aligned = (size + 7u) & ~(size_t)7u;
   if (aligned < size || aligned > *memory) return 6;
   if (aligned <= 4096) {
-    if (diagram_slab_left < aligned) {
-      unsigned char *block = malloc(65536);
-      if (!block) return 6;
-      diagram_slab = block;
-      diagram_slab_left = 65536;
+    if (!diagram_slab_hdr || diagram_slab_left < aligned) {
+      TextAllocHdr *hdr = malloc(sizeof(TextAllocHdr) + DIAGRAM_SLAB_SIZE);
+      if (!hdr) return 6;
+      hdr->next = diagram_arena_head;
+      hdr->bytes = 0;
+      hdr->used = 0;
+      hdr->cap = DIAGRAM_SLAB_SIZE;
+      hdr->is_chunk = 0;
+      hdr->in_scope = 0;
+      hdr->keep = 0;
+      diagram_arena_head = hdr;
+      diagram_slab_hdr = hdr;
+      diagram_slab = (unsigned char *)(hdr + 1);
+      diagram_slab_left = DIAGRAM_SLAB_SIZE;
     }
     *out = diagram_slab;
+    *owner_out = diagram_slab_hdr;
     diagram_slab += aligned;
     diagram_slab_left -= aligned;
+    diagram_slab_hdr->bytes += aligned;
+    diagram_arena_bytes += aligned;
+    diagram_gc_since += aligned;
     *memory -= aligned;
     return 0;
   }
-  void *p = malloc(aligned);
-  if (!p) return 6;
+  TextAllocHdr *hdr = malloc(sizeof(TextAllocHdr) + aligned);
+  if (!hdr) return 6;
+  hdr->next = diagram_arena_head;
+  hdr->bytes = aligned;
+  hdr->used = aligned;
+  hdr->cap = aligned;
+  hdr->is_chunk = 0;
+  hdr->in_scope = 0;
+  hdr->keep = 0;
+  diagram_arena_head = hdr;
+  diagram_arena_bytes += aligned;
+  diagram_gc_since += aligned;
   *memory -= aligned;
-  *out = p;
+  *out = (void *)(hdr + 1);
+  *owner_out = hdr;
   return 0;
 }
 
-static inline DIAGRAM_MAYBE_UNUSED int text_alloc(size_t len, size_t *memory, unsigned char **out) {
+static inline DIAGRAM_MAYBE_UNUSED int text_alloc_chunk(size_t cap, size_t *memory, TextAllocHdr **out) {
+  if (cap > DIAGRAM_TEXT_LIMIT || cap > *memory) return 6;
+  TextAllocHdr *hdr = malloc(sizeof(TextAllocHdr) + cap + 1);
+  if (!hdr) return 6;
+  hdr->next = diagram_arena_head;
+  hdr->bytes = cap;
+  hdr->used = 0;
+  hdr->cap = cap;
+  hdr->is_chunk = 1;
+  hdr->in_scope = 0;
+  hdr->keep = 0;
+  diagram_arena_head = hdr;
+  diagram_arena_bytes += cap;
+  diagram_gc_since += cap;
+  *memory -= cap;
+  *out = hdr;
+  return 0;
+}
+
+static inline DIAGRAM_MAYBE_UNUSED int text_alloc(size_t len, size_t *memory, unsigned char **out, TextAllocHdr **owner_out) {
   if (len == SIZE_MAX) return 6;
   void *p = NULL;
-  if (text_alloc_raw(len + 1, memory, &p)) return 6;
+  if (text_alloc_raw(len + 1, memory, &p, owner_out)) return 6;
   unsigned char *bytes = p;
   bytes[len] = 0;
   *out = bytes;
   return 0;
+}
+
+static inline DIAGRAM_MAYBE_UNUSED int text_copy_bytes(Value input, unsigned char *dst) {
+  if (!input.rope) {
+    if (input.len) memcpy(dst, input.s, input.len);
+    return 0;
+  }
+  size_t cap = 64, sp = 0, written = 0;
+  TextRef *stack = malloc(cap * sizeof(TextRef));
+  if (!stack) return 6;
+  TextRef cur = {input.s, input.len, input.rope, input.owner};
+  for (;;) {
+    while (cur.rope) {
+      if (sp == cap) {
+        size_t next = cap * 2;
+        TextRef *grown = realloc(stack, next * sizeof(TextRef));
+        if (!grown) { free(stack); return 6; }
+        stack = grown;
+        cap = next;
+      }
+      stack[sp++] = cur.rope->right;
+      cur = cur.rope->left;
+    }
+    if (cur.len) {
+      memcpy(dst + written, cur.s, cur.len);
+      written += cur.len;
+    }
+    if (!sp) break;
+    cur = stack[--sp];
+  }
+  free(stack);
+  return 0;
+}
+
+static DIAGRAM_MAYBE_UNUSED int text_gc_collect(Value *args, size_t arg_count, TextAllocHdr *mark, size_t *memory) {
+  TextAllocHdr *scope_head = diagram_arena_head;
+  if (scope_head == mark) {
+    diagram_gc_since = 0;
+    return 0;
+  }
+  for (TextAllocHdr *h = scope_head; h && h != mark; h = h->next) {
+    h->in_scope = 1;
+    h->keep = 0;
+  }
+  TextAllocHdr *new_head = NULL;
+  TextAllocHdr *new_tail = NULL;
+  size_t new_bytes = 0;
+  Value seen_old[64];
+  Value seen_new[64];
+  size_t seen_count = 0;
+
+  for (size_t i = 0; i < arg_count; ++i) {
+    Value *v = &args[i];
+    if (!v->owner || !v->owner->in_scope) continue;
+    int matched = 0;
+    for (size_t j = 0; j < seen_count; ++j) {
+      if (seen_old[j].s == v->s && seen_old[j].len == v->len &&
+          seen_old[j].rope == v->rope && seen_old[j].owner == v->owner) {
+        *v = seen_new[j];
+        matched = 1;
+        break;
+      }
+    }
+    if (matched) continue;
+    if (!v->rope && v->owner && v->owner->is_chunk) {
+      unsigned char *base = (unsigned char *)(v->owner + 1);
+      if (v->s == base && v->len * 2 >= v->owner->cap) {
+        v->owner->keep = 1;
+        if (seen_count < 64) {
+          seen_old[seen_count] = *v;
+          seen_new[seen_count] = *v;
+          ++seen_count;
+        }
+        continue;
+      }
+    }
+    if (v->len > DIAGRAM_TEXT_LIMIT) {
+      for (TextAllocHdr *h = scope_head; h && h != mark; h = h->next) h->in_scope = 0;
+      while (new_head) { TextAllocHdr *n = new_head->next; free(new_head); new_head = n; }
+      return 6;
+    }
+    size_t ecap = v->len;
+    if (ecap > 0) {
+      size_t grow = ecap < (256u * 1024u) ? (ecap * 2) : (ecap + ecap / 4);
+      if (grow < 256) grow = 256;
+      size_t soft_max = DIAGRAM_TEXT_LIMIT > (256u * 1024u) ? (DIAGRAM_TEXT_LIMIT - (256u * 1024u)) : DIAGRAM_TEXT_LIMIT;
+      size_t near_max = DIAGRAM_TEXT_LIMIT > (32u * 1024u) ? (DIAGRAM_TEXT_LIMIT - (32u * 1024u)) : DIAGRAM_TEXT_LIMIT;
+      if (ecap <= soft_max) {
+        if (grow > soft_max) grow = soft_max;
+      } else if (ecap <= near_max) {
+        grow = near_max;
+      } else {
+        grow = DIAGRAM_TEXT_LIMIT;
+      }
+      ecap = grow;
+    } else {
+      ecap = 1;
+    }
+    TextAllocHdr *nh = malloc(sizeof(TextAllocHdr) + ecap + 1);
+    if (!nh) {
+      for (TextAllocHdr *h = scope_head; h && h != mark; h = h->next) h->in_scope = 0;
+      while (new_head) { TextAllocHdr *n = new_head->next; free(new_head); new_head = n; }
+      return 6;
+    }
+    unsigned char *nbase = (unsigned char *)(nh + 1);
+    if (text_copy_bytes(*v, nbase)) {
+      free(nh);
+      for (TextAllocHdr *h = scope_head; h && h != mark; h = h->next) h->in_scope = 0;
+      while (new_head) { TextAllocHdr *n = new_head->next; free(new_head); new_head = n; }
+      return 6;
+    }
+    nbase[v->len] = 0;
+    nh->next = new_head;
+    nh->bytes = ecap;
+    nh->used = v->len;
+    nh->cap = ecap;
+    nh->is_chunk = 1;
+    nh->in_scope = 0;
+    nh->keep = 0;
+    new_head = nh;
+    if (!new_tail) new_tail = nh;
+    new_bytes += ecap;
+
+    Value old_v = *v;
+    v->s = nbase;
+    v->rope = NULL;
+    v->owner = nh;
+    if (seen_count < 64) {
+      seen_old[seen_count] = old_v;
+      seen_new[seen_count] = *v;
+      ++seen_count;
+    }
+  }
+
+  TextAllocHdr *kept_head = mark;
+  TextAllocHdr *h = scope_head;
+  while (h && h != mark) {
+    TextAllocHdr *next = h->next;
+    if (h->keep) {
+      h->in_scope = 0;
+      h->keep = 0;
+      h->next = kept_head;
+      kept_head = h;
+    } else {
+      if (diagram_cursor.owner == h) {
+        diagram_cursor.s = NULL;
+        diagram_cursor.len = 0;
+        diagram_cursor.index = 0;
+        diagram_cursor.pos = 0;
+        diagram_cursor.owner = NULL;
+      }
+      if (diagram_slab_hdr == h) {
+        diagram_slab_hdr = NULL;
+        diagram_slab = NULL;
+        diagram_slab_left = 0;
+      }
+      diagram_arena_bytes -= h->bytes;
+      free(h);
+    }
+    h = next;
+  }
+  if (new_tail) {
+    new_tail->next = kept_head;
+    diagram_arena_head = new_head;
+  } else {
+    diagram_arena_head = kept_head;
+  }
+  diagram_arena_bytes += new_bytes;
+  diagram_gc_since = 0;
+  if (diagram_arena_bytes > DIAGRAM_TEXT_LIMIT) {
+    *memory = 0;
+    return 6;
+  }
+  *memory = DIAGRAM_TEXT_LIMIT - diagram_arena_bytes;
+  size_t avail = *memory;
+  if (avail >= 2 * DIAGRAM_GC_MIN_STEP) {
+    size_t step = avail / 8;
+    diagram_gc_limit = step > DIAGRAM_GC_MIN_STEP ? step : DIAGRAM_GC_MIN_STEP;
+  } else if (avail >= 8192) {
+    diagram_gc_limit = avail / 2;
+  } else {
+    diagram_gc_limit = 4096;
+  }
+  return 0;
+}
+
+static inline DIAGRAM_MAYBE_UNUSED int text_gc_poll(Value *args, size_t arg_count, TextAllocHdr *mark, size_t *memory) {
+  if (__builtin_expect(diagram_gc_since < diagram_gc_limit, 1)) return 0;
+  if (diagram_arena_head == mark) return 0;
+  return text_gc_collect(args, arg_count, mark, memory);
 }
 
 static inline DIAGRAM_MAYBE_UNUSED int utf8_step(const unsigned char *s, size_t len, size_t *at, uint32_t *cp) {
@@ -160,12 +435,14 @@ static inline DIAGRAM_MAYBE_UNUSED int text_cli_input(const char *arg, int index
       out->s = buf;
       out->len = len;
       out->rope = NULL;
+      out->owner = NULL;
       return 0;
     }
   }
   out->s = (const unsigned char*)arg;
   out->len = strlen(arg);
   out->rope = NULL;
+  out->owner = NULL;
   return !valid_utf8(out->s, out->len);
 }
 
@@ -175,34 +452,13 @@ static inline DIAGRAM_MAYBE_UNUSED int text_flat(Value input, Value *out, size_t
     return 0;
   }
   unsigned char *p;
-  if (text_alloc(input.len, memory, &p)) return 6;
-  size_t cap = 64, sp = 0, written = 0;
-  TextRef *stack = malloc(cap * sizeof(TextRef));
-  if (!stack) return 6;
-  TextRef cur = {input.s, input.len, input.rope};
-  for (;;) {
-    while (cur.rope) {
-      if (sp == cap) {
-        size_t next = cap * 2;
-        TextRef *grown = realloc(stack, next * sizeof(TextRef));
-        if (!grown) { free(stack); return 6; }
-        stack = grown;
-        cap = next;
-      }
-      stack[sp++] = cur.rope->right;
-      cur = cur.rope->left;
-    }
-    if (cur.len) {
-      memcpy(p + written, cur.s, cur.len);
-      written += cur.len;
-    }
-    if (!sp) break;
-    cur = stack[--sp];
-  }
-  free(stack);
+  TextAllocHdr *owner = NULL;
+  if (text_alloc(input.len, memory, &p, &owner)) return 6;
+  if (text_copy_bytes(input, p)) return 6;
   out->s = p;
-  out->len = written;
+  out->len = input.len;
   out->rope = NULL;
+  out->owner = owner;
   return 0;
 }
 
@@ -212,24 +468,87 @@ static inline DIAGRAM_MAYBE_UNUSED int text_concat(Value a, Value b, Value *out,
   if (len > DIAGRAM_TEXT_LIMIT) return 6;
   if (!a.len) { *out = b; return 0; }
   if (!b.len) { *out = a; return 0; }
+  if (!a.rope && a.owner && a.owner->is_chunk) {
+    TextAllocHdr *ch = a.owner;
+    unsigned char *base = (unsigned char *)(ch + 1);
+    if (a.s >= base && (size_t)(a.s - base) + a.len == ch->used) {
+      if (b.len <= ch->cap - ch->used) {
+        if (text_copy_bytes(b, base + ch->used)) return 6;
+        ch->used += b.len;
+        base[ch->used] = 0;
+        out->s = a.s;
+        out->len = len;
+        out->rope = NULL;
+        out->owner = ch;
+        return 0;
+      }
+      if (a.s == base) {
+        size_t next_cap = ch->cap < 256 ? 256 : (ch->cap < (256u * 1024u) ? ch->cap * 2 : ch->cap + ch->cap / 4);
+        if (next_cap < len) next_cap = len + (len < (256u * 1024u) ? len : len / 4);
+        if (next_cap > DIAGRAM_TEXT_LIMIT) next_cap = DIAGRAM_TEXT_LIMIT;
+        if (next_cap > *memory && len <= *memory) next_cap = len;
+        if (next_cap <= *memory) {
+          TextAllocHdr *nh = NULL;
+          if (!text_alloc_chunk(next_cap, memory, &nh)) {
+            unsigned char *nbase = (unsigned char *)(nh + 1);
+            memcpy(nbase, a.s, a.len);
+            if (text_copy_bytes(b, nbase + a.len)) return 6;
+            nh->used = len;
+            nbase[len] = 0;
+            out->s = nbase;
+            out->len = len;
+            out->rope = NULL;
+            out->owner = nh;
+            return 0;
+          }
+        } else if (ch->cap < DIAGRAM_TEXT_LIMIT - (64u * 1024u)) {
+          diagram_gc_limit = 0;
+        }
+      }
+    }
+  }
   if (!a.rope && !b.rope && len <= 96) {
     unsigned char *p;
-    if (text_alloc(len, memory, &p)) return 6;
+    TextAllocHdr *owner = NULL;
+    if (text_alloc(len, memory, &p, &owner)) return 6;
     memcpy(p, a.s, a.len);
     memcpy(p + a.len, b.s, b.len);
     out->s = p;
     out->len = len;
     out->rope = NULL;
+    out->owner = owner;
     return 0;
   }
+  if (!a.rope && !b.rope && len <= 1024) {
+    size_t cap = len * 2;
+    if (cap < 256) cap = 256;
+    if (cap > DIAGRAM_TEXT_LIMIT) cap = DIAGRAM_TEXT_LIMIT;
+    if (cap <= *memory) {
+      TextAllocHdr *nh = NULL;
+      if (!text_alloc_chunk(cap, memory, &nh)) {
+        unsigned char *nbase = (unsigned char *)(nh + 1);
+        memcpy(nbase, a.s, a.len);
+        memcpy(nbase + a.len, b.s, b.len);
+        nh->used = len;
+        nbase[len] = 0;
+        out->s = nbase;
+        out->len = len;
+        out->rope = NULL;
+        out->owner = nh;
+        return 0;
+      }
+    }
+  }
   void *raw = NULL;
-  if (text_alloc_raw(sizeof(TextRope), memory, &raw)) return 6;
+  TextAllocHdr *owner = NULL;
+  if (text_alloc_raw(sizeof(TextRope), memory, &raw, &owner)) return 6;
   TextRope *node = raw;
-  node->left = (TextRef){a.s, a.len, a.rope};
-  node->right = (TextRef){b.s, b.len, b.rope};
+  node->left = (TextRef){a.s, a.len, a.rope, a.owner};
+  node->right = (TextRef){b.s, b.len, b.rope, b.owner};
   out->s = NULL;
   out->len = len;
   out->rope = node;
+  out->owner = owner;
   return 0;
 }
 
@@ -237,7 +556,8 @@ static inline DIAGRAM_MAYBE_UNUSED int text_reverse(Value input, Value *out, siz
   Value flat = {0};
   if (text_flat(input, &flat, memory)) return 6;
   unsigned char *p;
-  if (text_alloc(flat.len, memory, &p)) return 6;
+  TextAllocHdr *owner = NULL;
+  if (text_alloc(flat.len, memory, &p, &owner)) return 6;
   size_t end = flat.len, at = 0;
   while (end) {
     size_t start = end - 1;
@@ -250,6 +570,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_reverse(Value input, Value *out, siz
   out->s = p;
   out->len = flat.len;
   out->rope = NULL;
+  out->owner = owner;
   return 0;
 }
 
@@ -267,7 +588,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_length(Value input, Value *out) {
   size_t cap = 64, sp = 0;
   TextRef *stack = malloc(cap * sizeof(TextRef));
   if (!stack) return 6;
-  TextRef cur = {input.s, input.len, input.rope};
+  TextRef cur = {input.s, input.len, input.rope, input.owner};
   for (;;) {
     while (cur.rope) {
       if (sp == cap) {
@@ -298,11 +619,13 @@ static inline DIAGRAM_MAYBE_UNUSED int text_from_int(Value input, Value *out, si
   int written = snprintf(buffer, sizeof buffer, "%" PRId64, input.n);
   if (written < 0 || (size_t)written >= sizeof buffer) return 6;
   unsigned char *p;
-  if (text_alloc((size_t)written, memory, &p)) return 6;
+  TextAllocHdr *owner = NULL;
+  if (text_alloc((size_t)written, memory, &p, &owner)) return 6;
   memcpy(p, buffer, (size_t)written);
   out->s = p;
   out->len = (size_t)written;
   out->rope = NULL;
+  out->owner = owner;
   return 0;
 }
 
@@ -326,14 +649,11 @@ static inline DIAGRAM_MAYBE_UNUSED int text_lt(Value a, Value b, Value *out, siz
   return 0;
 }
 
-typedef struct { const unsigned char *s; size_t len; int64_t index; size_t pos; } TextCursor;
-static _Thread_local TextCursor diagram_cursor = {NULL, 0, 0, 0};
-
 static inline DIAGRAM_MAYBE_UNUSED int text_seek(Value flat, int64_t target, size_t *out_pos, int *found) {
   if (target < 0) { *found = 0; return 0; }
   size_t pos = 0;
   int64_t idx = 0;
-  if (diagram_cursor.s == flat.s && diagram_cursor.len == flat.len) {
+  if (diagram_cursor.s == flat.s && diagram_cursor.len == flat.len && diagram_cursor.owner == flat.owner) {
     if (target >= diagram_cursor.index) {
       idx = diagram_cursor.index;
       pos = diagram_cursor.pos;
@@ -359,6 +679,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_seek(Value flat, int64_t target, siz
   diagram_cursor.len = flat.len;
   diagram_cursor.index = idx;
   diagram_cursor.pos = pos;
+  diagram_cursor.owner = flat.owner;
   *out_pos = pos;
   *found = (pos < flat.len && idx == target);
   return 0;
@@ -368,6 +689,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_char_at(Value input, int64_t index, 
   out->s = (const unsigned char*)"";
   out->len = 0;
   out->rope = NULL;
+  out->owner = NULL;
   if (index < 0) return 0;
   Value flat = {0};
   if (text_flat(input, &flat, memory)) return 6;
@@ -381,6 +703,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_char_at(Value input, int64_t index, 
   if (!utf8_step(flat.s, flat.len, &pos, &cp)) return 6;
   out->s = flat.s + start;
   out->len = pos - start;
+  out->owner = flat.owner;
   return 0;
 }
 
@@ -423,7 +746,7 @@ static inline DIAGRAM_MAYBE_UNUSED void json_text(Value value) {
   size_t cap = 64, sp = 0;
   TextRef *stack = malloc(cap * sizeof(TextRef));
   if (!stack) { fputc('"', stdout); return; }
-  TextRef cur = {value.s, value.len, value.rope};
+  TextRef cur = {value.s, value.len, value.rope, value.owner};
   for (;;) {
     while (cur.rope) {
       if (sp == cap) {
@@ -477,7 +800,8 @@ static inline DIAGRAM_MAYBE_UNUSED int text_upper(Value input, Value *out, size_
     needed += width;
   }
   unsigned char *p;
-  if (text_alloc(needed, memory, &p)) return 6;
+  TextAllocHdr *owner = NULL;
+  if (text_alloc(needed, memory, &p, &owner)) return 6;
   at = 0;
   size_t written = 0;
   while (at < flat.len) {
@@ -492,6 +816,7 @@ static inline DIAGRAM_MAYBE_UNUSED int text_upper(Value input, Value *out, size_
   out->s = p;
   out->len = needed;
   out->rope = NULL;
+  out->owner = owner;
   return 0;
 }
 '''

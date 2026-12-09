@@ -26,9 +26,10 @@ let run_open mode =
   if mode == 1 then
     "static int run_block(int block, const Value *initial, Value *out, uint64_t *fuel, unsigned depth, size_t *memory) {\n" ++
     "  (void)depth; (void)memory;\n" ++
+    "  TextAllocHdr *gc_mark = text_gc_enter(depth);\n" ++
     "  Value args[ARG_WIDTH] = {0};\n" ++
     "  for (size_t i = 0; i < ARG_WIDTH; ++i) args[i] = initial[i];\n" ++
-    "  for (;;) {\n    switch (block) {"
+    "  for (;;) {\n    if (text_gc_poll(args, ARG_WIDTH, gc_mark, memory)) return 6;\n    switch (block) {"
   else
     "static int run_block(int block, const int64_t *initial, int64_t *out, uint64_t *fuel, unsigned depth) {\n" ++
     "  int64_t args[ARG_WIDTH] = {0};\n" ++

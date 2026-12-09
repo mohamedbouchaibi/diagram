@@ -134,6 +134,29 @@ class NativeLexer(unittest.TestCase):
                 self.assertEqual(scan(source), expected)
                 self.assertEqual(wrapped.call_count, 1)
 
+    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    def test_dense_and_large_sources_reclaim_memory_and_fallback_past_limit(self):
+        from flow_native_bootstrap import NativeTextMemoryError, _fragment
+        dense = 'x ' * 85000
+        megabyte = ''.join(f'let d{i} x = x + {i} in\n' for i in range(40000)) + 'd0(1)\n'
+        self.assertGreater(len(megabyte.encode('utf-8')), 1024 * 1024)
+        for source in (dense, megabyte):
+            expected = []
+            offset = 0
+            while offset < len(source):
+                match = TOKEN.match(source, offset)
+                self.assertIsNotNone(match)
+                expected.append((offset, match.end() - offset))
+                offset = match.end()
+            with patch('flow_native_bootstrap._fragment', wraps=_fragment) as wrapped:
+                self.assertEqual(scan(source), expected)
+                self.assertEqual(wrapped.call_count, 1)
+        # If serialized span output exceeds the 16 MiB native Text limit, fall back cleanly to Python.
+        with patch('flow_native_bootstrap._fragment',
+                   side_effect=NativeTextMemoryError('Text memory limit exhausted')):
+            self.assertIsNone(scan('fun x -> x + 1'))
+            self.assertEqual(Parser('fun x -> x + 1').ts[:4], ['fun', 'x', '->', 'x'])
+
     def test_unicode_lookup_parity(self):
         unit = prepare('fun text index -> (char_at(text,index),codepoint_at(text,index))')
         samples = [('aé🙂z', -1, '', -1), ('aé🙂z', 0, 'a', 97),

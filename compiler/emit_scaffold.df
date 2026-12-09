@@ -25,9 +25,13 @@ let make spec =
   ] in
   let run_open = if value_mode then [
     "static int run_block(int block, const Value *initial, Value *out, uint64_t *fuel, unsigned depth, size_t *memory) {",
-    "  (void)depth; (void)memory;", "  Value args[ARG_WIDTH] = {0};",
+    "  (void)depth; (void)memory;",
+    "  TextAllocHdr *gc_mark = text_gc_enter(depth);",
+    "  Value args[ARG_WIDTH] = {0};",
     "  for (size_t i = 0; i < ARG_WIDTH; ++i) args[i] = initial[i];",
-    "  for (;;) {", "    switch (block) {"
+    "  for (;;) {",
+    "    if (text_gc_poll(args, ARG_WIDTH, gc_mark, memory)) return 6;",
+    "    switch (block) {"
   ] else [
     "static int run_block(int block, const int64_t *initial, int64_t *out, uint64_t *fuel, unsigned depth) {",
     "  int64_t args[ARG_WIDTH] = {0};",

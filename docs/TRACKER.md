@@ -48,7 +48,7 @@ Compiler stages written in Diagram.
 | Item | Status | Evidence | Next step |
 |---|---|---|---|
 | C emitters (case, scaffold, interface) as native helpers | done | [`tests/test_flow_diagram_scaffold.py`](../tests/test_flow_diagram_scaffold.py) | — |
-| Native lexer | done | [`tests/test_flow_lexer.py`](../tests/test_flow_lexer.py) | — |
+| Native lexer | done | [`tests/test_flow_lexer.py`](../tests/test_flow_lexer.py) | Single-process linear helper with native Text memory reclamation; falls back to Python if serialized span output exceeds the 16 MiB Text limit. |
 | Parser and type checker in Diagram | open | — | Depends on structural equality and a faster VM. |
 | Build driver without Python | open | — | — |
 

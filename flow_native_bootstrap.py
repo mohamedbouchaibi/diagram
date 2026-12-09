@@ -71,6 +71,10 @@ def _io_helper():
     return _build_helper(IO_SOURCE, IO_BOOTSTRAP, 'io')
 
 
+class NativeTextMemoryError(DiagramError):
+    """Raised when a native Text helper exhausts its explicit Text memory budget."""
+
+
 def _fragment(helper, label, arguments, *, stdin_arg=None, stdin_text=None):
     if helper is None:
         return None
@@ -84,7 +88,10 @@ def _fragment(helper, label, arguments, *, stdin_arg=None, stdin_text=None):
     except (OSError, subprocess.TimeoutExpired) as error:
         raise DiagramError(f'native Diagram {label} helper failed: {error}') from error
     if result.returncode:
-        raise DiagramError(f'native Diagram {label} helper failed: {result.stderr[-2000:]}')
+        message = f'native Diagram {label} helper failed: {result.stderr[-2000:]}'
+        if result.returncode == 3 and 'Text memory limit exhausted' in result.stderr:
+            raise NativeTextMemoryError(message)
+        raise DiagramError(message)
     try:
         payload = json.loads(result.stdout)
     except ValueError as error:

@@ -87,12 +87,15 @@ def scan(source):
     helper = _helper()
     if helper is None:
         return None
-    from flow_native_bootstrap import _fragment
-    if width <= MAX_ARGUMENT:
-        payload = _fragment(helper, 'lexer', (source, 0, len(source)))
-    else:
-        payload = _fragment(helper, 'lexer', ('', 0, len(source)),
-                            stdin_arg=0, stdin_text=source)
+    from flow_native_bootstrap import NativeTextMemoryError, _fragment
+    try:
+        if width <= MAX_ARGUMENT:
+            payload = _fragment(helper, 'lexer', (source, 0, len(source)))
+        else:
+            payload = _fragment(helper, 'lexer', ('', 0, len(source)),
+                                stdin_arg=0, stdin_text=source)
+    except NativeTextMemoryError:
+        return None
     if not payload:
         raise DiagramError('native Diagram lexer made no progress')
     spans = []

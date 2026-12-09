@@ -121,6 +121,80 @@ class NativeText(unittest.TestCase):
             self.assertEqual(result.returncode, 3)
             self.assertIn('Text memory limit exhausted', result.stderr)
 
+    def test_text_memory_reclamation_persistence_and_nested_calls(self):
+        from flow_functional import compile_unit
+        from modules import prepare
+
+        # 1. Dead temporaries are reclaimed across >40 MiB cumulative allocations.
+        churn_src = (
+            'let rec churn (n : Int) (acc : Text) =\n'
+            '  if n == 0 then acc\n'
+            '  else\n'
+            '    let tmp = to_text(n) ++ ":discarded-payload:" ++ to_text(n) in\n'
+            '    churn(n - 1, to_text(length(tmp)))\n'
+            'in fun (n : Int) -> churn(n, "")'
+        )
+        # 2. Persistent branching on a growing chunk survives GC without aliasing corruption.
+        branch_src = (
+            'let rec grow (n : Int) (acc : Text) =\n'
+            '  if n == 0 then acc else grow(n - 1, acc ++ "0123456789abcdef")\n'
+            'in\n'
+            'let rec spin (n : Int) (a : Text) (x : Text) (y : Text) =\n'
+            '  if n == 0 then\n'
+            '    to_text(length(a)) ++ ":" ++ char_at(x, 512) ++ ":" ++ char_at(y, 512) ++ ":" ++ to_text(length(x))\n'
+            '  else\n'
+            '    let trash = to_text(n) ++ ":temporary-garbage:" ++ to_text(n) in\n'
+            '    if length(trash) < 0 then trash else spin(n - 1, a, x, y)\n'
+            'in fun (n : Int) ->\n'
+            '  let a = grow(32, "") in\n'
+            '  let x = a ++ "LEFT" in\n'
+            '  let y = a ++ "RIGHT" in\n'
+            '  spin(n, a, x, y)'
+        )
+        # 3. Non-tail callee (depth == 1) reclaims its own loop garbage while preserving caller locals.
+        nested_src = (
+            'let rec burn (n : Int) (last : Text) =\n'
+            '  if n == 0 then last\n'
+            '  else\n'
+            '    let tmp = to_text(n) ++ ":inner-garbage:" ++ to_text(n) in\n'
+            '    burn(n - 1, to_text(length(tmp)))\n'
+            'in fun (n : Int) ->\n'
+            '  let prefix = to_text(n) ++ ":kept:" ++ to_text(n + 1) in\n'
+            '  let inner = burn(n, "") in\n'
+            '  prefix ++ "=" ++ inner'
+        )
+        # 4. Two live strings totaling >16 MiB still fail cleanly with status 6.
+        two_live_src = (
+            'let rec dbl (n : Int) (s : Text) =\n'
+            '  if n == 0 then s else dbl(n - 1, s ++ s)\n'
+            'in fun (k : Int) ->\n'
+            '  let a = dbl(k, "a") in\n'
+            '  let b = dbl(k, "b") in\n'
+            '  let c = dbl(20, "c") in\n'
+            '  to_text(length(a) + length(b) + length(c))'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            d = Path(directory)
+            churn_bin = build_executable(compile_unit(prepare(churn_src)), d / 'churn')
+            res = self.run_binary(churn_bin, '250000')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)['values'], ['21'])
+
+            branch_bin = build_executable(compile_unit(prepare(branch_src)), d / 'branch')
+            res = self.run_binary(branch_bin, '120000')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)['values'], ['512:L:R:516'])
+
+            nested_bin = build_executable(compile_unit(prepare(nested_src)), d / 'nested')
+            res = self.run_binary(nested_bin, '200000')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(json.loads(res.stdout)['values'], ['200000:kept:200001=17'])
+
+            live_bin = build_executable(compile_unit(prepare(two_live_src)), d / 'two_live')
+            res = self.run_binary(live_bin, '23')
+            self.assertEqual(res.returncode, 3)
+            self.assertIn('Text memory limit exhausted', res.stderr)
+
     def test_cat_source_builds_without_python_runtime(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:

@@ -67,9 +67,10 @@ def reference_scaffold(value_mode, width, out_width, digest, param_count, memory
         run_open = [
             'static int run_block(int block, const Value *initial, Value *out, uint64_t *fuel, unsigned depth, size_t *memory) {',
             '  (void)depth; (void)memory;',
+            '  TextAllocHdr *gc_mark = text_gc_enter(depth);',
             '  Value args[ARG_WIDTH] = {0};',
             '  for (size_t i = 0; i < ARG_WIDTH; ++i) args[i] = initial[i];',
-            '  for (;;) {', '    switch (block) {',
+            '  for (;;) {', '    if (text_gc_poll(args, ARG_WIDTH, gc_mark, memory)) return 6;', '    switch (block) {',
         ]
         runner = [
             'typedef struct { const Value *input; Value *output; uint64_t *fuel; size_t *memory; int status; } DiagramRun;',

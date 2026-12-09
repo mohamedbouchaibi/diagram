@@ -102,7 +102,7 @@
           "item": "Native lexer",
           "status": "done",
           "evidence": "tests/test_flow_lexer.py",
-          "next": ""
+          "next": "Single-process linear helper with native Text memory reclamation; falls back to Python if serialized span output exceeds the 16 MiB Text limit."
         },
         {
           "item": "Parser and type checker in Diagram",
