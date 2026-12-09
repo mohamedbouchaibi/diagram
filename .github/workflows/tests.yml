@@ -36,3 +36,48 @@ jobs:
       - run: python scripts/render_progress.py --check
       - run: python -m unittest discover -s tests -v
       - run: python benchmarks/audit_suite.py
+
+  asan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create ASan compiler wrapper
+        run: |
+          cc --version
+          cat <<'EOF' > "$RUNNER_TEMP/cc-asan"
+          #!/bin/sh
+          for arg in "$@"; do
+            case "$arg" in
+              -shared|-dynamiclib)
+                exec cc "$@"
+                ;;
+            esac
+          done
+          exec cc -fsanitize=address -fno-omit-frame-pointer -g "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/cc-asan"
+          cat <<'EOF' > "$RUNNER_TEMP/asan-smoke.c"
+          #if defined(__has_feature)
+          #if __has_feature(address_sanitizer)
+          #define DIAGRAM_HAS_ASAN 1
+          #endif
+          #endif
+          #if defined(__SANITIZE_ADDRESS__)
+          #define DIAGRAM_HAS_ASAN 1
+          #endif
+          #ifndef DIAGRAM_HAS_ASAN
+          #error "AddressSanitizer not enabled"
+          #endif
+          int main(void) { return 0; }
+          EOF
+          "$RUNNER_TEMP/cc-asan" -std=c11 -O2 -pthread "$RUNNER_TEMP/asan-smoke.c" -o "$RUNNER_TEMP/asan-smoke"
+          ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=1 "$RUNNER_TEMP/asan-smoke"
+      - name: Run native flow tests under ASan
+        env:
+          CC: ${{ runner.temp }}/cc-asan
+          ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=1
+        run: python -m unittest tests/test_flow_native_text.py tests/test_flow_native_eq_ord.py tests/test_flow_lexer.py tests/test_flow_native.py -v

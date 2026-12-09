@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,11 +19,50 @@ def program(results, blocks):
                               'blocks': blocks})
 
 
+def _asan_options():
+    existing = os.environ.get('ASAN_OPTIONS', '')
+    return (f'{existing}:detect_stack_use_after_return=0'
+            if existing else 'detect_stack_use_after_return=0')
+
+
+def _make_asan_wrapper(directory):
+    """Build a temporary ASan compiler wrapper if the host toolchain supports it."""
+    base_cc = os.environ.get('CC', 'cc')
+    if shutil.which(base_cc) is None:
+        return None
+    wrapper = Path(directory) / 'cc-asan'
+    wrapper.write_text(
+        '#!/bin/sh\n'
+        f'exec {shlex.quote(base_cc)} -fsanitize=address -fno-omit-frame-pointer -g "$@"\n',
+        encoding='ascii',
+    )
+    wrapper.chmod(0o755)
+    probe_c = Path(directory) / 'asan_probe.c'
+    probe_bin = Path(directory) / 'asan_probe'
+    probe_c.write_text('int main(void) { return 0; }\n', encoding='ascii')
+    compile_res = subprocess.run(
+        [str(wrapper), '-std=c11', '-pthread', str(probe_c), '-o', str(probe_bin)],
+        capture_output=True, text=True, timeout=30,
+    )
+    if compile_res.returncode != 0:
+        return None
+    run_res = subprocess.run(
+        [str(probe_bin)], capture_output=True, text=True, timeout=30,
+        env={**os.environ, 'ASAN_OPTIONS': _asan_options()},
+    )
+    if run_res.returncode != 0:
+        return None
+    return str(wrapper)
+
+
 @unittest.skipUnless(shutil.which(os.environ.get('CC', 'cc')), 'C compiler required')
 class NativeText(unittest.TestCase):
-    def run_binary(self, executable, *args):
-        return subprocess.run([executable, *args], capture_output=True, text=True,
-                              env={**os.environ, 'PYTHONHOME': '/no-python-runtime'})
+    def run_binary(self, executable, *args, input_text=None, extra_env=None):
+        env = {**os.environ, 'PYTHONHOME': '/no-python-runtime'}
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run([executable, *args], input=input_text,
+                              capture_output=True, text=True, env=env)
 
     def test_unicode_upper_and_reverse_match_reference(self):
         for operation in ('upper', 'reverse'):
@@ -173,27 +213,81 @@ class NativeText(unittest.TestCase):
             '  let c = dbl(20, "c") in\n'
             '  to_text(length(a) + length(b) + length(c))'
         )
+        # 5. Rope node allocated in a pre-mark slab pointing to an in-scope child must
+        #    not dangle after GC sweep (ASan heap-use-after-free regression).
+        rope_premark_slab_src = (
+            'let rec grow s k = if k <= 0 then s else grow(s ++ "abcdefghij", k - 1) in\n'
+            'let rec loop base i keep acc = if i <= 0 then acc else\n'
+            '  let seen = if length(keep) > 0 then codepoint_at(keep, 4000) + codepoint_at(keep, 7) else 0 in\n'
+            '  let big = reverse(base) in\n'
+            '  let other = big ++ "y" in\n'
+            '  loop(base, i - 1, other, acc + seen) in\n'
+            'let wrap base n = let r = loop(base, n, "", 0) in r + 1 in\n'
+            'fun (n : Int) -> let base = grow("0123456789", 500) in let r = wrap(base, n) in (r, length(base))'
+        )
+        # 6. Nested/aliased ropes in a pre-mark slab with char_at slice and stdin input
+        #    survive GC and exit cleanly without ASan/LSan errors.
+        nested_rope_stdin_src = (
+            'let rec grow s k = if k <= 0 then s else grow(s ++ "0123456789", k - 1) in\n'
+            'let rec loop base i a b acc = if i <= 0 then acc else\n'
+            '  let hit = if length(a) > 0 then\n'
+            '    codepoint_at(a, 10) + codepoint_at(b, 5010) + codepoint_at(b, 5011) + codepoint_at(b, 5012)\n'
+            '  else 0 in\n'
+            '  let rev = reverse(base) in\n'
+            '  let r = (rev ++ "X") ++ (char_at(rev, 5) ++ "Y") in\n'
+            '  loop(base, i - 1, r, r, acc + hit) in\n'
+            'let wrap base n = loop(base, n, "", "", 0) in\n'
+            'fun (seed : Text) (n : Int) -> let base = grow(seed, 500) in wrap(base, n)'
+        )
+        churn_prog = compile_unit(prepare(churn_src))
+        branch_prog = compile_unit(prepare(branch_src))
+        nested_prog = compile_unit(prepare(nested_src))
+        two_live_prog = compile_unit(prepare(two_live_src))
+        rope_premark_prog = compile_unit(prepare(rope_premark_slab_src))
+        nested_rope_prog = compile_unit(prepare(nested_rope_stdin_src))
+
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
-            churn_bin = build_executable(compile_unit(prepare(churn_src)), d / 'churn')
-            res = self.run_binary(churn_bin, '250000')
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(json.loads(res.stdout)['values'], ['21'])
+            compilers = [('cc', None)]
+            asan_wrapper = _make_asan_wrapper(d)
+            if asan_wrapper is not None:
+                compilers.append(('asan', asan_wrapper))
 
-            branch_bin = build_executable(compile_unit(prepare(branch_src)), d / 'branch')
-            res = self.run_binary(branch_bin, '120000')
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(json.loads(res.stdout)['values'], ['512:L:R:516'])
+            for label, compiler in compilers:
+                extra_env = {'ASAN_OPTIONS': _asan_options()} if label == 'asan' else None
+                with self.subTest(compiler=label):
+                    churn_bin = build_executable(churn_prog, d / f'churn_{label}', compiler=compiler)
+                    res = self.run_binary(churn_bin, '250000', extra_env=extra_env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(json.loads(res.stdout)['values'], ['21'])
 
-            nested_bin = build_executable(compile_unit(prepare(nested_src)), d / 'nested')
-            res = self.run_binary(nested_bin, '200000')
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(json.loads(res.stdout)['values'], ['200000:kept:200001=17'])
+                    branch_bin = build_executable(branch_prog, d / f'branch_{label}', compiler=compiler)
+                    res = self.run_binary(branch_bin, '120000', extra_env=extra_env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(json.loads(res.stdout)['values'], ['512:L:R:516'])
 
-            live_bin = build_executable(compile_unit(prepare(two_live_src)), d / 'two_live')
-            res = self.run_binary(live_bin, '23')
-            self.assertEqual(res.returncode, 3)
-            self.assertIn('Text memory limit exhausted', res.stderr)
+                    nested_bin = build_executable(nested_prog, d / f'nested_{label}', compiler=compiler)
+                    res = self.run_binary(nested_bin, '200000', extra_env=extra_env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(json.loads(res.stdout)['values'], ['200000:kept:200001=17'])
+
+                    live_bin = build_executable(two_live_prog, d / f'two_live_{label}', compiler=compiler)
+                    res = self.run_binary(live_bin, '23', extra_env=extra_env)
+                    self.assertEqual(res.returncode, 3, res.stderr)
+                    self.assertIn('Text memory limit exhausted', res.stderr)
+
+                    rope_bin = build_executable(rope_premark_prog, d / f'rope_premark_{label}', compiler=compiler)
+                    res = self.run_binary(rope_bin, '2000', extra_env=extra_env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(json.loads(res.stdout)['values'], [409796, 5010])
+
+                    nested_rope_bin = build_executable(nested_rope_prog, d / f'nested_rope_{label}', compiler=compiler)
+                    stdin_env = {'DIAGRAM_STDIN_ARG': '0', **(extra_env or {})}
+                    res = self.run_binary(nested_rope_bin, 'ignored', '500',
+                                          input_text='0123456789',
+                                          extra_env=stdin_env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(json.loads(res.stdout)['values'], [142714])
 
     def test_cat_source_builds_without_python_runtime(self):
         root = Path(__file__).resolve().parents[1]
