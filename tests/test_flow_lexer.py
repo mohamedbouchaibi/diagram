@@ -33,24 +33,27 @@ class NativeLexer(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_cached_native_helper_is_reused_and_rebuilt_if_corrupt(self):
-        with tempfile.TemporaryDirectory() as directory, \
-             patch.dict(os.environ, {'XDG_CACHE_HOME': directory}):
+        try:
+            with tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(os.environ, {'XDG_CACHE_HOME': directory}):
+                _helper.cache_clear()
+                first = _helper()
+                self.assertTrue(first[1].is_file())
+                _helper.cache_clear()
+                with patch('flow_native_bootstrap._build_helper',
+                           side_effect=AssertionError('cache hit rebuilt helper')):
+                    self.assertEqual(_helper()[1], first[1])
+                first[1].unlink()
+                first[1].write_text('corrupt binary')
+                first[1].chmod(0o700)
+                _helper.cache_clear()
+                repaired = _helper()
+                self.assertEqual(repaired[1], first[1])
+                result = subprocess.run([repaired[1], '--digest'], capture_output=True,
+                                        text=True, check=True)
+                self.assertEqual(len(result.stdout.strip()), 64)
+        finally:
             _helper.cache_clear()
-            first = _helper()
-            self.assertTrue(first[1].is_file())
-            _helper.cache_clear()
-            with patch('flow_native_bootstrap._build_helper',
-                       side_effect=AssertionError('cache hit rebuilt helper')):
-                self.assertEqual(_helper()[1], first[1])
-            first[1].write_text('corrupt binary')
-            first[1].chmod(0o700)
-            _helper.cache_clear()
-            repaired = _helper()
-            self.assertEqual(repaired[1], first[1])
-            result = subprocess.run([repaired[1], '--digest'], capture_output=True,
-                                    text=True, check=True)
-            self.assertEqual(len(result.stdout.strip()), 64)
-        _helper.cache_clear()
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_bootstrap_is_reproducible(self):
