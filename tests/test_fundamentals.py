@@ -6,8 +6,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
+import functional
 from core import DiagramError
 from flow_functional import compile_unit
 from flow_native import build_executable
@@ -172,6 +175,70 @@ class LargeModules(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('nested too deeply', result.stderr)
             self.assertNotIn('Traceback', result.stderr)
+
+    def test_deep_falls_back_when_platform_rejects_large_stack_size(self):
+        attempts = []
+        cap = 64 * 1024 * 1024
+        real_stack_size = threading.stack_size
+        limit_before = sys.getrecursionlimit()
+
+        def fake_stack_size(*args):
+            if not args:
+                return real_stack_size()
+            size = args[0]
+            attempts.append(size)
+            if size > cap:
+                raise ValueError(f'size not valid: {size} bytes')
+            return real_stack_size(size)
+
+        with mock.patch.object(functional.threading, 'stack_size', side_effect=fake_stack_size):
+            observed_limit = functional.deep(sys.getrecursionlimit)()
+        expected_limit = max(limit_before, functional.DEEP_RECURSION_LIMIT * cap // functional.DEEP_STACK_BYTES)
+        self.assertEqual(observed_limit, expected_limit)
+        self.assertLess(observed_limit, functional.DEEP_RECURSION_LIMIT)
+        self.assertEqual(sys.getrecursionlimit(), limit_before)
+        self.assertEqual(attempts[0], functional.DEEP_STACK_BYTES)
+        self.assertIn(cap, attempts)
+        self.assertEqual(attempts[-1], real_stack_size())
+
+    def test_deep_leaves_recursion_limit_alone_on_default_stack_fallback(self):
+        real_stack_size = threading.stack_size
+        limit_before = sys.getrecursionlimit()
+
+        def reject_custom_sizes(*args):
+            if not args:
+                return real_stack_size()
+            if args[0] > 0:
+                raise ValueError(f'size not valid: {args[0]} bytes')
+            return real_stack_size(args[0])
+
+        with mock.patch.object(functional.threading, 'stack_size', side_effect=reject_custom_sizes):
+            observed_limit = functional.deep(sys.getrecursionlimit)()
+        self.assertEqual(observed_limit, limit_before)
+        self.assertEqual(sys.getrecursionlimit(), limit_before)
+
+    def test_deep_falls_back_when_worker_start_fails_on_large_stack(self):
+        real_start = threading.Thread.start
+        calls = []
+
+        def flaky_start(thread):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+
+        with mock.patch.object(functional.threading.Thread, 'start', autospec=True, side_effect=flaky_start):
+            self.assertEqual(functional.deep(lambda: 'ok')(), 'ok')
+        self.assertEqual(len(calls), 2)
+
+    def test_deep_restores_recursion_limit_if_worker_cannot_start(self):
+        limit_before = sys.getrecursionlimit()
+        limits_before = list(functional._deep_limits)
+        with mock.patch.object(functional.threading.Thread, 'start', side_effect=RuntimeError('boom')):
+            with self.assertRaisesRegex(RuntimeError, 'boom'):
+                functional.deep(lambda: None)()
+        self.assertEqual(sys.getrecursionlimit(), limit_before)
+        self.assertEqual(functional._deep_limits, limits_before)
 
 
 PARTIAL = """type Shape = Circle(Int) | Square(Int) | Triangle(Int);
