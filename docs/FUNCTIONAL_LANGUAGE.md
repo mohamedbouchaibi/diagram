@@ -99,7 +99,7 @@ Every instance satisfies these laws, and `tests/test_equality.py` checks them:
 - `compare` is a total order: antisymmetric, transitive and total. `compare(a,b) == 0` exactly when `a == b`.
 - Each operator agrees with `compare`, so `a < b` is `compare(a,b) < 0`.
 
-The interpreter and VM compare any `Eq` or `Ord` value without using the host stack. Native code supports all six operators on `Int` and `==`/`!=` on `Text`. It rejects any other comparison at build time and never approximates one.
+The interpreter and VM compare any `Eq` or `Ord` value without using the host stack. Native flow supports `==`, `!=`, `<`, `<=`, `>`, `>=` and `compare` on `Int`, `Int64`, `Word64`, `Bool`, `Unit` and `Text`, and on pairs, closed records and nonrecursive derived data types built from supported fields. Native flow does not yet represent lists or recursive data types; it rejects comparisons it cannot lower at build time.
 
 ## Integers
 
@@ -112,7 +112,7 @@ Fixed-width integers are separate types with their own operations, so no value c
 | `Int64` | -2^63 to 2^63-1 | Checked: a result outside the range is an error | `int64.from_int`, `to_int`, `add`, `sub`, `mul`, `neg`, `div`, `mod`, `min`, `max` |
 | `Word64` | 0 to 2^64-1 | Modular: results are reduced modulo 2^64 | `word64.from_int`, `to_int`, `add`, `sub`, `mul`, `neg`, `div`, `mod`, `max` |
 
-`word64.from_int(0 - 1)` is `word64.max`, and `int64.add(int64.max, int64.from_int(1))` is an error. The operators `+`, `-` and `*` stay on `Int`. JSON arguments for an `Int64` or `Word64` parameter must already be in range. Native executables do not support `Int64` or `Word64` yet and reject them at build time.
+`word64.from_int(0 - 1)` is `word64.max`, and `int64.add(int64.max, int64.from_int(1))` is an error. The operators `+`, `-` and `*` stay on `Int`. JSON arguments for an `Int64` or `Word64` parameter must already be in range. Native executables implement these fixed-width types and check command-line arguments against their ranges. A native `word64.to_int` stops with `integer overflow` when its result exceeds the native signed 64-bit subset of `Int`.
 
 ## Reversibility (decided, not implemented yet)
 

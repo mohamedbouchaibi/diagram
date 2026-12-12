@@ -328,23 +328,23 @@
 <main class="status">
   <header class="top-head">
     <h1>Diagram — Tracked Status</h1>
-    <span class="top-stat"><strong>18/29</strong> done · 4 partial · 7 open</span>
+    <span class="top-stat"><strong>17/29</strong> done · 5 partial · 7 open</span>
   </header>
 
   <div class="badges">
-    <span class="badge"><span class="k">done</span><span class="v-done">18/29 (62.1%)</span></span>
-    <span class="badge"><span class="k">partial</span><span class="v-partial">4</span></span>
+    <span class="badge"><span class="k">done</span><span class="v-done">17/29 (58.6%)</span></span>
+    <span class="badge"><span class="k">partial</span><span class="v-partial">5</span></span>
     <span class="badge"><span class="k">open</span><span class="v-open">7</span></span>
     <span class="badge"><span class="k">evidence</span><span class="v-evidence">22 verified</span></span>
     <span class="badge"><span class="k">release</span><span class="v-release">3.10.0-alpha43</span></span>
-    <span class="badge"><span class="k">updated</span><span class="v-updated">2026-12-09</span></span>
+    <span class="badge"><span class="k">updated</span><span class="v-updated">2026-12-12</span></span>
   </div>
 
   <section class="graph-box" aria-label="Tracked items per area, one square per item">
     <div class="strip">
       <a class="strip-group" href="#core-language" style="flex:6" title="Core language: 6 done, 0 partial, 0 open"><span class="strip-seg lv3" style="width:100.00%"></span></a>
       <a class="strip-group" href="#execution-engines" style="flex:6" title="Execution engines: 5 done, 0 partial, 1 open"><span class="strip-seg lv3" style="width:83.33%"></span></a>
-      <a class="strip-group" href="#self-hosting-compiler" style="flex:4" title="Self-hosting compiler: 2 done, 0 partial, 2 open"><span class="strip-seg lv1" style="width:50.00%"></span></a>
+      <a class="strip-group" href="#self-hosting-compiler" style="flex:4" title="Self-hosting compiler: 1 done, 1 partial, 2 open"><span class="strip-seg lv0" style="width:25.00%"></span><span class="strip-seg partial" style="width:25.00%"></span></a>
       <a class="strip-group" href="#tooling" style="flex:5" title="Tooling: 4 done, 0 partial, 1 open"><span class="strip-seg lv3" style="width:80.00%"></span></a>
       <a class="strip-group" href="#semantics-and-verification" style="flex:4" title="Semantics and verification: 1 done, 1 partial, 2 open"><span class="strip-seg lv0" style="width:25.00%"></span><span class="strip-seg partial" style="width:25.00%"></span></a>
       <a class="strip-group" href="#systems-experimental" style="flex:4" title="Systems (experimental): 0 done, 3 partial, 1 open"><span class="strip-seg partial" style="width:75.00%"></span></a>
@@ -356,11 +356,11 @@
       </div>
       <div class="group">
         <div class="group-head"><a class="group-label" href="#execution-engines">Engines</a><span class="group-frac">5/6</span></div>
-        <div class="cells"><a class="cell lv3" href="#execution-engines" data-status="done" title="Reference interpreter with explicit continuation stack: done (tests/test_fundamentals.py)" aria-label="Reference interpreter with explicit continuation stack: done (tests/test_fundamentals.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Functional stack VM: done (tests/test_functional_vm.py)" aria-label="Functional stack VM: done (tests/test_functional_vm.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Standalone native Int/Bool/Unit/Text executables: done (tests/test_flow_native.py)" aria-label="Standalone native Int/Bool/Unit/Text executables: done (tests/test_flow_native.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Native fuel opt-in and stack-budget call depth: done (tests/test_fundamentals.py)" aria-label="Native fuel opt-in and stack-budget call depth: done (tests/test_fundamentals.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Native Eq/Ord beyond Int, and Int64/Word64: done (tests/test_flow_native_eq_ord.py)" aria-label="Native Eq/Ord beyond Int, and Int64/Word64: done (tests/test_flow_native_eq_ord.py)"></a><a class="cell empty" href="#execution-engines" data-status="open" title="Native lists, closures and garbage collection: open" aria-label="Native lists, closures and garbage collection: open"></a></div>
+        <div class="cells"><a class="cell lv3" href="#execution-engines" data-status="done" title="Reference interpreter with explicit continuation stack: done (tests/test_fundamentals.py)" aria-label="Reference interpreter with explicit continuation stack: done (tests/test_fundamentals.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Functional stack VM: done (tests/test_functional_vm.py)" aria-label="Functional stack VM: done (tests/test_functional_vm.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Standalone native Int/Bool/Unit/Text executables: done (tests/test_flow_native.py)" aria-label="Standalone native Int/Bool/Unit/Text executables: done (tests/test_flow_native.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Native fuel opt-in and stack-budget call depth: done (tests/test_fundamentals.py)" aria-label="Native fuel opt-in and stack-budget call depth: done (tests/test_fundamentals.py)"></a><a class="cell lv3" href="#execution-engines" data-status="done" title="Native Eq/Ord for supported scalar and aggregate types; Int64/Word64: done (tests/test_flow_native_eq_ord.py)" aria-label="Native Eq/Ord for supported scalar and aggregate types; Int64/Word64: done (tests/test_flow_native_eq_ord.py)"></a><a class="cell empty" href="#execution-engines" data-status="open" title="Native lists, closures and garbage collection: open" aria-label="Native lists, closures and garbage collection: open"></a></div>
       </div>
       <div class="group">
-        <div class="group-head"><a class="group-label" href="#self-hosting-compiler">Self-host</a><span class="group-frac">2/4</span></div>
-        <div class="cells"><a class="cell lv1" href="#self-hosting-compiler" data-status="done" title="C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)" aria-label="C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)"></a><a class="cell lv1" href="#self-hosting-compiler" data-status="done" title="Native lexer: done (tests/test_flow_lexer.py)" aria-label="Native lexer: done (tests/test_flow_lexer.py)"></a><a class="cell empty" href="#self-hosting-compiler" data-status="open" title="Parser and type checker in Diagram: open" aria-label="Parser and type checker in Diagram: open"></a><a class="cell empty" href="#self-hosting-compiler" data-status="open" title="Build driver without Python: open" aria-label="Build driver without Python: open"></a></div>
+        <div class="group-head"><a class="group-label" href="#self-hosting-compiler">Self-host</a><span class="group-frac">1/4</span></div>
+        <div class="cells"><a class="cell lv0" href="#self-hosting-compiler" data-status="done" title="C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)" aria-label="C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)"></a><a class="cell partial" href="#self-hosting-compiler" data-status="partial" title="Diagram-authored native lexer (opt-in, bounded): partial (tests/test_flow_lexer.py)" aria-label="Diagram-authored native lexer (opt-in, bounded): partial (tests/test_flow_lexer.py)"></a><a class="cell empty" href="#self-hosting-compiler" data-status="open" title="Parser and type checker in Diagram: open" aria-label="Parser and type checker in Diagram: open"></a><a class="cell empty" href="#self-hosting-compiler" data-status="open" title="Build driver without Python: open" aria-label="Build driver without Python: open"></a></div>
       </div>
       <div class="group">
         <div class="group-head"><a class="group-label" href="#tooling">Tooling</a><span class="group-frac">4/5</span></div>
@@ -426,14 +426,14 @@
     </a>
     <a class="area-row" href="#self-hosting-compiler">
       <div class="row-top">
-        <span class="dot lv1"></span>
+        <span class="dot lv0"></span>
         <span class="name">Self-hosting compiler</span>
-        <span class="count">2 of 4</span>
-        <span class="pct">50%</span>
+        <span class="count">1 of 4 <span class="partial-note">· 1 partial</span></span>
+        <span class="pct">25%</span>
       </div>
       <div class="row-sub">
         <span class="scope">Compiler stages written in Diagram</span>
-        <span class="micro-bar"><span class="lv1" style="width:50.00%"></span></span>
+        <span class="micro-bar"><span class="lv0" style="width:25.00%"></span><span class="partial" style="width:25.00%"></span></span>
       </div>
     </a>
     <a class="area-row" href="#semantics-and-verification">
@@ -474,8 +474,8 @@
     <h2>Tracked items &amp; evidence</h2>
     <div class="filters" role="group" aria-label="Filter items by status">
       <button type="button" class="filter-btn active" data-filter="all">All (29)</button>
-      <button type="button" class="filter-btn" data-filter="done">Done (18)</button>
-      <button type="button" class="filter-btn" data-filter="partial">Partial (4)</button>
+      <button type="button" class="filter-btn" data-filter="done">Done (17)</button>
+      <button type="button" class="filter-btn" data-filter="partial">Partial (5)</button>
       <button type="button" class="filter-btn" data-filter="open">Open (7)</button>
     </div>
   </div>
@@ -576,7 +576,7 @@
             <td class="col-next">Multi-release effort; needs a runtime value representation first.</td>
           </tr>
           <tr data-status="done">
-            <td class="col-item">Native Eq/Ord beyond Int, and Int64/Word64</td>
+            <td class="col-item">Native Eq/Ord for supported scalar and aggregate types; Int64/Word64</td>
             <td class="col-status"><span class="pill pill-done">done</span></td>
             <td class="col-ev"><a class="ev-link" href="../tests/test_flow_native_eq_ord.py"><code>tests/test_flow_native_eq_ord.py</code></a></td>
             <td class="col-next">—</td>
@@ -588,10 +588,10 @@
     <section class="area-card" id="self-hosting-compiler">
       <header class="area-card-head">
         <div>
-          <h3><span class="dot lv1"></span>Self-hosting compiler</h3>
+          <h3><span class="dot lv0"></span>Self-hosting compiler</h3>
           <p class="area-scope">Compiler stages written in Diagram.</p>
         </div>
-        <div class="area-tallies"><span class="pill pill-done">2 done</span><span class="pill pill-partial">0 partial</span><span class="pill pill-open">2 open</span></div>
+        <div class="area-tallies"><span class="pill pill-done">1 done</span><span class="pill pill-partial">1 partial</span><span class="pill pill-open">2 open</span></div>
       </header>
       <div class="table-wrap">
         <table>
@@ -603,11 +603,11 @@
             <td class="col-ev"><a class="ev-link" href="../tests/test_flow_diagram_scaffold.py"><code>tests/test_flow_diagram_scaffold.py</code></a></td>
             <td class="col-next">—</td>
           </tr>
-          <tr data-status="done">
-            <td class="col-item">Native lexer</td>
-            <td class="col-status"><span class="pill pill-done">done</span></td>
+          <tr data-status="partial">
+            <td class="col-item">Diagram-authored native lexer (opt-in, bounded)</td>
+            <td class="col-status"><span class="pill pill-partial">partial</span></td>
             <td class="col-ev"><a class="ev-link" href="../tests/test_flow_lexer.py"><code>tests/test_flow_lexer.py</code></a></td>
-            <td class="col-next">Single-process linear helper with native Text memory reclamation; falls back to Python if serialized span output exceeds the 16 MiB Text limit.</td>
+            <td class="col-next">Python remains the default. DIAGRAM_LEXER=native uses one helper process; the 16 MiB Text budget and helper timeout can trigger Python fallback.</td>
           </tr>
           <tr data-status="open">
             <td class="col-item">Parser and type checker in Diagram</td>

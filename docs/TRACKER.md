@@ -2,15 +2,15 @@
 
 <!-- Generated from docs/progress.json by scripts/render_progress.py; edit the JSON, not this file. -->
 
-Release 3.10.0-alpha43, updated 2026-12-09. Status of the items listed here, judged by executable evidence in this repository. It is not a percentage of the roadmap.
+Release 3.10.0-alpha43, updated 2026-12-12. Status of the items listed here, judged by executable evidence in this repository. It is not a percentage of the roadmap.
 
-**29 tracked items: 18 done, 4 partial, 7 open.** See [progress.svg](progress.svg) or the interactive [progress.html](progress.html) dashboard.
+**29 tracked items: 17 done, 5 partial, 7 open.** See [progress.svg](progress.svg) or the interactive [progress.html](progress.html) dashboard.
 
 | Area | Done | Partial | Open |
 |---|---:|---:|---:|
 | [Core language](#core-language) | 6 | 0 | 0 |
 | [Execution engines](#execution-engines) | 5 | 0 | 1 |
-| [Self-hosting compiler](#self-hosting-compiler) | 2 | 0 | 2 |
+| [Self-hosting compiler](#self-hosting-compiler) | 1 | 1 | 2 |
 | [Tooling](#tooling) | 4 | 0 | 1 |
 | [Semantics and verification](#semantics-and-verification) | 1 | 1 | 2 |
 | [Systems (experimental)](#systems-experimental) | 0 | 3 | 1 |
@@ -39,7 +39,7 @@ Interpreter, functional VM, native flow executables.
 | Standalone native Int/Bool/Unit/Text executables | done | [`tests/test_flow_native.py`](../tests/test_flow_native.py) | — |
 | Native fuel opt-in and stack-budget call depth | done | [`tests/test_fundamentals.py`](../tests/test_fundamentals.py) | — |
 | Native lists, closures and garbage collection | open | — | Multi-release effort; needs a runtime value representation first. |
-| Native Eq/Ord beyond Int, and Int64/Word64 | done | [`tests/test_flow_native_eq_ord.py`](../tests/test_flow_native_eq_ord.py) | — |
+| Native Eq/Ord for supported scalar and aggregate types; Int64/Word64 | done | [`tests/test_flow_native_eq_ord.py`](../tests/test_flow_native_eq_ord.py) | — |
 
 ## Self-hosting compiler
 
@@ -48,7 +48,7 @@ Compiler stages written in Diagram.
 | Item | Status | Evidence | Next step |
 |---|---|---|---|
 | C emitters (case, scaffold, interface) as native helpers | done | [`tests/test_flow_diagram_scaffold.py`](../tests/test_flow_diagram_scaffold.py) | — |
-| Native lexer | done | [`tests/test_flow_lexer.py`](../tests/test_flow_lexer.py) | Single-process linear helper with native Text memory reclamation; falls back to Python if serialized span output exceeds the 16 MiB Text limit. |
+| Diagram-authored native lexer (opt-in, bounded) | partial | [`tests/test_flow_lexer.py`](../tests/test_flow_lexer.py) | Python remains the default. DIAGRAM_LEXER=native uses one helper process; the 16 MiB Text budget and helper timeout can trigger Python fallback. |
 | Parser and type checker in Diagram | open | — | Depends on structural equality and a faster VM. |
 | Build driver without Python | open | — | — |
 

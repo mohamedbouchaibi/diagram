@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="567" viewBox="0 0 900 567" role="img" aria-labelledby="title desc">
-  <title id="title">Diagram implementation status (18/29 done, 4 partial, 7 open)</title>
+  <title id="title">Diagram implementation status (17/29 done, 5 partial, 7 open)</title>
   <desc id="desc">Status of the items listed here, judged by executable evidence in this repository. It is not a percentage of the roadmap.</desc>
   <style>
     text { font-family: 'Mona Sans', -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; }
@@ -25,7 +25,7 @@
 
   <!-- 1. Heading -->
   <text class="h2" x="36" y="56">Diagram — Tracked Status</text>
-  <text x="864" y="56" text-anchor="end"><tspan class="h2-stat">18/29</tspan><tspan class="h2-sub"> done · 4 partial · 7 open</tspan></text>
+  <text x="864" y="56" text-anchor="end"><tspan class="h2-stat">17/29</tspan><tspan class="h2-sub"> done · 5 partial · 7 open</tspan></text>
   <line x1="36" y1="67" x2="864" y2="67" stroke="#3d444d" stroke-width="1"/>
 
   <!-- 2. Badge row -->
@@ -34,14 +34,14 @@
     <rect x="36" y="83" width="43" height="20" fill="#555555"/>
     <rect x="79" y="83" width="110" height="20" fill="#a371f7"/>
     <text class="badge-txt" x="57.5" y="97" text-anchor="middle">done</text>
-    <text class="badge-txt-dark" x="134.0" y="97" text-anchor="middle">18/29 (62.1%)</text>
+    <text class="badge-txt-dark" x="134.0" y="97" text-anchor="middle">17/29 (58.6%)</text>
   </g>
   <clipPath id="bclip1"><rect x="195" y="83" width="91" height="20" rx="3"/></clipPath>
   <g clip-path="url(#bclip1)">
     <rect x="195" y="83" width="63" height="20" fill="#555555"/>
     <rect x="258" y="83" width="28" height="20" fill="#d29922"/>
     <text class="badge-txt" x="226.5" y="97" text-anchor="middle">partial</text>
-    <text class="badge-txt-dark" x="272.0" y="97" text-anchor="middle">4</text>
+    <text class="badge-txt-dark" x="272.0" y="97" text-anchor="middle">5</text>
   </g>
   <clipPath id="bclip2"><rect x="292" y="83" width="71" height="20" rx="3"/></clipPath>
   <g clip-path="url(#bclip2)">
@@ -69,7 +69,7 @@
     <rect x="714" y="83" width="63" height="20" fill="#555555"/>
     <rect x="777" y="83" width="83" height="20" fill="#6e40c9"/>
     <text class="badge-txt" x="745.5" y="97" text-anchor="middle">updated</text>
-    <text class="badge-txt" x="818.5" y="97" text-anchor="middle">2026-12-09</text>
+    <text class="badge-txt" x="818.5" y="97" text-anchor="middle">2026-12-12</text>
   </g>
 
   <!-- 3. Contribution graph and proportional overview card -->
@@ -90,9 +90,10 @@
   <rect x="220.6" y="137.5" width="157.1" height="10" rx="3" fill="none" stroke="rgba(240,246,252,0.12)" stroke-width="1"/>
   <clipPath id="sclip2"><rect x="382.1" y="137" width="105.4" height="11" rx="3"/></clipPath>
   <g clip-path="url(#sclip2)">
-    <title>Self-hosting compiler: 2 done, 0 partial, 2 open</title>
+    <title>Self-hosting compiler: 1 done, 1 partial, 2 open</title>
     <rect x="382.1" y="137" width="105.4" height="11" fill="#151b23"/>
-    <rect x="382.1" y="137" width="52.7" height="11" fill="#6e40c9"/>
+    <rect x="382.1" y="137" width="26.3" height="11" fill="#3c1e70"/>
+    <rect x="408.5" y="137" width="26.3" height="11" fill="#d29922"/>
   </g>
   <rect x="382.6" y="137.5" width="104.4" height="10" rx="3" fill="none" stroke="rgba(240,246,252,0.12)" stroke-width="1"/>
   <clipPath id="sclip3"><rect x="491.5" y="137" width="131.7" height="11" rx="3"/></clipPath>
@@ -131,12 +132,12 @@
   <rect x="195.6" y="221.0" width="24" height="24" rx="4" fill="#d2a8ff"><title>Functional stack VM: done (tests/test_functional_vm.py)</title></rect>
   <rect x="224.6" y="192.0" width="24" height="24" rx="4" fill="#d2a8ff"><title>Standalone native Int/Bool/Unit/Text executables: done (tests/test_flow_native.py)</title></rect>
   <rect x="224.6" y="221.0" width="24" height="24" rx="4" fill="#d2a8ff"><title>Native fuel opt-in and stack-budget call depth: done (tests/test_fundamentals.py)</title></rect>
-  <rect x="253.6" y="192.0" width="24" height="24" rx="4" fill="#d2a8ff"><title>Native Eq/Ord beyond Int, and Int64/Word64: done (tests/test_flow_native_eq_ord.py)</title></rect>
+  <rect x="253.6" y="192.0" width="24" height="24" rx="4" fill="#d2a8ff"><title>Native Eq/Ord for supported scalar and aggregate types; Int64/Word64: done (tests/test_flow_native_eq_ord.py)</title></rect>
   <rect x="254.1" y="221.5" width="23" height="23" rx="4" fill="#151b23" stroke="rgba(240,246,252,0.12)" stroke-width="1"><title>Native lists, closures and garbage collection: open</title></rect>
   <text class="g-label" x="333.2" y="179">Self-host</text>
-  <text class="g-frac" x="422.2" y="179" text-anchor="end">2/4</text>
-  <rect x="333.2" y="192.0" width="24" height="24" rx="4" fill="#6e40c9"><title>C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)</title></rect>
-  <rect x="333.2" y="221.0" width="24" height="24" rx="4" fill="#6e40c9"><title>Native lexer: done (tests/test_flow_lexer.py)</title></rect>
+  <text class="g-frac" x="422.2" y="179" text-anchor="end">1/4</text>
+  <rect x="333.2" y="192.0" width="24" height="24" rx="4" fill="#3c1e70"><title>C emitters (case, scaffold, interface) as native helpers: done (tests/test_flow_diagram_scaffold.py)</title></rect>
+  <rect x="333.2" y="221.0" width="24" height="24" rx="4" fill="#d29922"><title>Diagram-authored native lexer (opt-in, bounded): partial (tests/test_flow_lexer.py)</title></rect>
   <rect x="362.7" y="192.5" width="23" height="23" rx="4" fill="#151b23" stroke="rgba(240,246,252,0.12)" stroke-width="1"><title>Parser and type checker in Diagram: open</title></rect>
   <rect x="362.7" y="221.5" width="23" height="23" rx="4" fill="#151b23" stroke="rgba(240,246,252,0.12)" stroke-width="1"><title>Build driver without Python: open</title></rect>
   <text class="g-label" x="477.8" y="179">Tooling</text>
@@ -203,15 +204,16 @@
     <rect x="358.0" y="383.0" width="57.6" height="5.0" fill="#d2a8ff"/>
   </g>
   <line x1="40.0" y1="399" x2="430.0" y2="399" stroke="#21262d" stroke-width="1"/>
-  <rect x="470.0" y="362.0" width="11" height="11" rx="2" fill="#6e40c9"/>
+  <rect x="470.0" y="362.0" width="11" height="11" rx="2" fill="#3c1e70"/>
   <text class="r-name" x="490.0" y="372">Self-hosting compiler</text>
-  <text class="r-count" x="816.0" y="372" text-anchor="end">2 of 4</text>
-  <text class="r-pct" x="860.0" y="372" text-anchor="end">50%</text>
+  <text x="816.0" y="372" text-anchor="end"><tspan class="r-count">1 of 4</tspan><tspan class="r-partial"> · 1 partial</tspan></text>
+  <text class="r-pct" x="860.0" y="372" text-anchor="end">25%</text>
   <text class="r-scope" x="490.0" y="389">Compiler stages written in Diagram</text>
   <clipPath id="mclip3"><rect x="788.0" y="383.0" width="72.0" height="5.0" rx="2.5"/></clipPath>
   <g clip-path="url(#mclip3)">
     <rect x="788.0" y="383.0" width="72.0" height="5.0" fill="#21262d"/>
-    <rect x="788.0" y="383.0" width="36.0" height="5.0" fill="#6e40c9"/>
+    <rect x="788.0" y="383.0" width="18.0" height="5.0" fill="#3c1e70"/>
+    <rect x="806.0" y="383.0" width="18.0" height="5.0" fill="#d29922"/>
   </g>
   <line x1="470.0" y1="399" x2="860.0" y2="399" stroke="#21262d" stroke-width="1"/>
   <rect x="40.0" y="406.0" width="11" height="11" rx="2" fill="#3c1e70"/>

@@ -1,7 +1,7 @@
 {
   "format": 2,
   "version": "3.10.0-alpha43",
-  "updated": "2026-12-09",
+  "updated": "2026-12-12",
   "note": "Status of the items listed here, judged by executable evidence in this repository. It is not a percentage of the roadmap.",
   "areas": [
     {
@@ -81,7 +81,7 @@
           "next": "Multi-release effort; needs a runtime value representation first."
         },
         {
-          "item": "Native Eq/Ord beyond Int, and Int64/Word64",
+          "item": "Native Eq/Ord for supported scalar and aggregate types; Int64/Word64",
           "status": "done",
           "evidence": "tests/test_flow_native_eq_ord.py",
           "next": ""
@@ -99,10 +99,10 @@
           "next": ""
         },
         {
-          "item": "Native lexer",
-          "status": "done",
+          "item": "Diagram-authored native lexer (opt-in, bounded)",
+          "status": "partial",
           "evidence": "tests/test_flow_lexer.py",
-          "next": "Single-process linear helper with native Text memory reclamation; falls back to Python if serialized span output exceeds the 16 MiB Text limit."
+          "next": "Python remains the default. DIAGRAM_LEXER=native uses one helper process; the 16 MiB Text budget and helper timeout can trigger Python fallback."
         },
         {
           "item": "Parser and type checker in Diagram",

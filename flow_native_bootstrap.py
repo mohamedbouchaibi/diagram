@@ -75,17 +75,23 @@ class NativeTextMemoryError(DiagramError):
     """Raised when a native Text helper exhausts its explicit Text memory budget."""
 
 
-def _fragment(helper, label, arguments, *, stdin_arg=None, stdin_text=None):
+class NativeHelperTimeout(DiagramError):
+    """Raised when a native helper exceeds its wall-clock budget."""
+
+
+def _fragment(helper, label, arguments, *, stdin_arg=None, stdin_text=None, timeout=30):
     if helper is None:
         return None
     binary = helper[1]
-    run_kwargs = {'capture_output': True, 'text': True, 'timeout': 30}
+    run_kwargs = {'capture_output': True, 'text': True, 'timeout': timeout}
     if stdin_arg is not None:
         run_kwargs['input'] = stdin_text
         run_kwargs['env'] = {**os.environ, 'DIAGRAM_STDIN_ARG': str(stdin_arg)}
     try:
         result = subprocess.run([binary, *map(str, arguments)], **run_kwargs)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        raise NativeHelperTimeout(f'native Diagram {label} helper timed out: {error}') from error
+    except OSError as error:
         raise DiagramError(f'native Diagram {label} helper failed: {error}') from error
     if result.returncode:
         message = f'native Diagram {label} helper failed: {result.stderr[-2000:]}'

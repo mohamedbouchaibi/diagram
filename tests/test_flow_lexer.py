@@ -118,6 +118,18 @@ class NativeLexer(unittest.TestCase):
             with self.assertRaisesRegex(DiagramError, 'invalid span boundary'):
                 scan('abc')
 
+    def test_native_helper_timeout_uses_fallback(self):
+        from flow_native_bootstrap import NativeHelperTimeout, _fragment
+        with patch('flow_native_bootstrap.subprocess.run',
+                   side_effect=subprocess.TimeoutExpired('lexer', 1)):
+            with self.assertRaises(NativeHelperTimeout):
+                _fragment((None, Path('/unused')), 'lexer', ('x',), timeout=1)
+        with patch('flow_lexer._helper', return_value=(None, None)), \
+             patch('flow_native_bootstrap._fragment',
+                   side_effect=NativeHelperTimeout('helper timed out')):
+            self.assertIsNone(scan('fun x -> x'))
+            self.assertEqual(Parser('fun x -> x').ts[:3], ['fun', 'x', '->'])
+
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_single_process_and_large_stdin_source_are_linear(self):
         # Single helper process for ordinary files and >64 KiB files via stdin.
@@ -139,7 +151,7 @@ class NativeLexer(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_dense_and_large_sources_reclaim_memory_and_fallback_past_limit(self):
-        from flow_native_bootstrap import NativeTextMemoryError, _fragment
+        from flow_native_bootstrap import NativeHelperTimeout, NativeTextMemoryError, _fragment
         dense = 'x ' * 85000
         megabyte = ''.join(f'let d{i} x = x + {i} in\n' for i in range(40000)) + 'd0(1)\n'
         self.assertGreater(len(megabyte.encode('utf-8')), 1024 * 1024)
@@ -154,6 +166,8 @@ class NativeLexer(unittest.TestCase):
             with patch('flow_native_bootstrap._fragment', wraps=_fragment) as wrapped:
                 self.assertEqual(scan(source), expected)
                 self.assertEqual(wrapped.call_count, 1)
+                if source is megabyte:
+                    self.assertGreater(wrapped.call_args.kwargs['timeout'], 30)
         # If serialized span output exceeds the 16 MiB native Text limit, fall back cleanly to Python.
         with patch('flow_native_bootstrap._fragment',
                    side_effect=NativeTextMemoryError('Text memory limit exhausted')):

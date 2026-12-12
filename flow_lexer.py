@@ -87,14 +87,17 @@ def scan(source):
     helper = _helper()
     if helper is None:
         return None
-    from flow_native_bootstrap import NativeTextMemoryError, _fragment
+    from flow_native_bootstrap import NativeHelperTimeout, NativeTextMemoryError, _fragment
+    # Large inputs need more wall time under AddressSanitizer. A slow optional
+    # helper still returns control to the Python reference lexer after 120 s.
+    timeout = min(120, 30 + width // 8192)
     try:
         if width <= MAX_ARGUMENT:
-            payload = _fragment(helper, 'lexer', (source, 0, len(source)))
+            payload = _fragment(helper, 'lexer', (source, 0, len(source)), timeout=timeout)
         else:
             payload = _fragment(helper, 'lexer', ('', 0, len(source)),
-                                stdin_arg=0, stdin_text=source)
-    except NativeTextMemoryError:
+                                stdin_arg=0, stdin_text=source, timeout=timeout)
+    except (NativeTextMemoryError, NativeHelperTimeout):
         return None
     if not payload:
         raise DiagramError('native Diagram lexer made no progress')
