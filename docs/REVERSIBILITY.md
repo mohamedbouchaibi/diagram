@@ -20,7 +20,7 @@ Failure is a first-class part of the semantics. A program can express partial ex
 
 - **Causal rollback** (`docs/SEMANTICS.md` §5, `core.py` `Machine.undo`). Each executed node keeps its exact inputs, outputs and before/after world fragments. Undo restores them for an upward-closed set of nodes (Proposition 4). Without `--cascade` it rejects nodes that have executed dependents.
 - **Everything is modeled.** Cells, the pool, the vault, capabilities and files are all in-memory state owned by the machine (`effects.py`, `permissions.py`, `core.py`). There is no real I/O.
-- **Certified inverse pairs.** `(inc, dec)`, `(dec, inc)`, `(reverse, reverse)` and `(not, not)`. The set appears twice in `core.py`: in `optimize` and as `INVERSES`, which `--preserve-history` contraction and `certificates.py` use.
+- **Certified inverse pairs.** `(inc, dec)`, `(dec, inc)`, `(reverse, reverse)` and `(not, not)`. The optimizer, history-preserving contraction and certificate checker all read the same set of total unary inverse pairs from `core.INVERSES`.
 - **Failure is a value.** World operations return `Outcome(False, None, error)` instead of throwing, and a failed operation does not change the world (`docs/SEMANTICS.md` §2).
 - **Two graph types** in the functional language: `Hom<a, b>` (`Morphism`), which allows only pure Int/Bool/Text diagrams, and `Plan<a, b>`, which may have effects and runs only on an explicitly supplied world.
 

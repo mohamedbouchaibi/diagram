@@ -478,7 +478,6 @@ def optimize(d):
     # Do not rebuild effectful or explicitly ordered diagrams.
     if d.orders or any(n.op in WORLD_OPS or n.op in caps.SIGNATURES for n in d.nodes): return d
     current = d
-    rules = {('inc', 'dec'), ('dec', 'inc'), ('reverse', 'reverse'), ('not', 'not')}
     while True:
         producers = {p.wire: n for n in current.nodes for p in n.outputs}
         skip = set()
@@ -491,7 +490,7 @@ def optimize(d):
                 continue
             if len(n.inputs) == len(n.outputs) == 1:
                 prev = producers.get(n.inputs[0])
-                if prev and prev.id not in skip and prev.id not in folded and (prev.op, n.op) in rules:
+                if prev and prev.id not in skip and prev.id not in folded and (prev.op, n.op) in INVERSES:
                     skip.update((prev.id, n.id))
                     aliases[n.outputs[0].wire] = prev.inputs[0]
                     continue
