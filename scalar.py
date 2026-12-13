@@ -24,7 +24,8 @@ def decimal_text(value):
 
 def decimal_int(text):
     """Exact parse of a signed decimal literal of any length (JSON parse_int)."""
-    if len(text) < 4000:
+    # CPython permits a configured conversion limit as low as 640 digits.
+    if len(text) <= 640:
         return int(text)
     negative = text.startswith('-')
     digits = text.lstrip('+-')
