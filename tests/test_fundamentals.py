@@ -14,9 +14,10 @@ import functional
 from core import DiagramError
 from flow_functional import compile_unit
 from flow_native import build_executable
-from functional import Evaluator, Scope, encode, execute
+from functional import Cons, EMPTY_LIST, Evaluator, Scope, encode, execute
 from functional_vm import Compiler, FunctionalVM, OP_ADD, OP_CLOSURE, OP_SUB, OP_TICK, _BINARY_OPS
 from modules import evaluate, prepare, with_arguments
+from scalar import decimal_text, exact_json
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINES = ('interpreter', 'vm')
@@ -73,6 +74,49 @@ class DeepRecursion(unittest.TestCase):
         for engine in ENGINES:
             with self.subTest(engine=engine):
                 self.assertEqual(run(source, 50_000, engine=engine), 1_250_025_000)
+
+    def test_deep_result_encoding_and_json_output(self):
+        source = ('type Chain = End | Link(Int, Chain); '
+                  'let rec build n = if n == 0 then End else Link(n, build(n - 1)) in '
+                  'fun n -> build(n)')
+        unit = prepare(source)
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                value = evaluate(with_arguments(unit, [1500]), engine=engine)
+                encoded = encode(value)
+                node = encoded
+                for number in range(1500, 0, -1):
+                    self.assertEqual(node['constructor'], 'Link')
+                    self.assertEqual(node['fields'][0], number)
+                    node = node['fields'][1]
+                self.assertEqual(node, {'constructor': 'End', 'fields': []})
+                output = exact_json({'value': encoded})
+                self.assertEqual(output.count('"constructor"'), 1501)
+
+    def test_deep_json_with_unbounded_int(self):
+        number = 10 ** 5000
+        value = number
+        for _ in range(1200):
+            value = [value]
+        output = exact_json(value)
+        self.assertEqual(output, '[' * 1200 + decimal_text(number) + ']' * 1200)
+
+    def test_large_and_nested_list_output(self):
+        flat = EMPTY_LIST
+        for number in range(99_999, -1, -1):
+            flat = Cons(number, flat)
+        encoded = encode(flat)
+        self.assertEqual(len(encoded), 100_000)
+        self.assertEqual((encoded[0], encoded[-1]), (0, 99_999))
+
+        nested = EMPTY_LIST
+        for _ in range(1500):
+            nested = Cons(nested, EMPTY_LIST)
+        encoded = encode(nested)
+        for _ in range(1500):
+            self.assertEqual(len(encoded), 1)
+            encoded = encoded[0]
+        self.assertEqual(encoded, [])
 
 
 @unittest.skipUnless(shutil.which(os.environ.get('CC', 'cc')), 'C compiler required')

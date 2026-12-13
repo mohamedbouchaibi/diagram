@@ -1691,11 +1691,50 @@ def execute(source,diagrams=None,fuel=None):
     return t,Evaluator(check_fuel(fuel)).eval(e,vals)
 
 def encode(x):
-    if isinstance(x,ListValue): return [encode(v) for v in x]
-    if isinstance(x,Record): return {k:encode(v) for k,v in x.fields}
-    if isinstance(x,Data): return {'constructor':str(x.name),'fields':[encode(v) for v in x.fields]}
-    if isinstance(x,Plan): return {'plan':x.graph.name,'type':pretty(plan_type(x.source,x.target)),'effects':x.effects(),'graph':x.graph.serialize()}
-    if isinstance(x,Morphism): return {'morphism':x.graph.name,'type':pretty(hom(x.source,x.target)),'graph':x.graph.serialize()}
-    if isinstance(x,(Closure,Builtin)): return '<function>'
-    if isinstance(x,tuple): return [encode(v) for v in x]
-    return x
+    """Convert a functional value to JSON data without using the host stack."""
+    result = [None]
+    list_next = object()
+    pending = [(x, result, 0)]
+    while pending:
+        value, parent, key = pending.pop()
+        if value is list_next:
+            iterator, encoded = parent, key
+            try:
+                item = next(iterator)
+            except StopIteration:
+                continue
+            index = len(encoded)
+            encoded.append(None)
+            pending.append((list_next, iterator, encoded))
+            pending.append((item, encoded, index))
+        elif isinstance(value, ListValue):
+            encoded = []
+            parent[key] = encoded
+            pending.append((list_next, iter(value), encoded))
+        elif isinstance(value, Record):
+            encoded = {}
+            parent[key] = encoded
+            pending.extend((item, encoded, name) for name, item in reversed(value.fields))
+        elif isinstance(value, Data):
+            fields = [None] * len(value.fields)
+            parent[key] = {'constructor': str(value.name), 'fields': fields}
+            pending.extend((value.fields[index], fields, index)
+                           for index in range(len(value.fields) - 1, -1, -1))
+        elif isinstance(value, tuple):
+            encoded = [None] * len(value)
+            parent[key] = encoded
+            pending.extend((value[index], encoded, index)
+                           for index in range(len(value) - 1, -1, -1))
+        elif isinstance(value, Plan):
+            parent[key] = {'plan': value.graph.name,
+                           'type': pretty(plan_type(value.source, value.target)),
+                           'effects': value.effects(), 'graph': value.graph.serialize()}
+        elif isinstance(value, Morphism):
+            parent[key] = {'morphism': value.graph.name,
+                           'type': pretty(hom(value.source, value.target)),
+                           'graph': value.graph.serialize()}
+        elif isinstance(value, (Closure, Builtin)):
+            parent[key] = '<function>'
+        else:
+            parent[key] = value
+    return result[0]
