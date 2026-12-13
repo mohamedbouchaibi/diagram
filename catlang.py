@@ -703,7 +703,8 @@ def _main(argv=None):
             from scheduler import execute
             m=execute(d,json.loads(args.args),json.loads(DiskPath(args.certificate).read_text()),backend=args.backend); show({'result':m.result()})
         elif args.command == 'inspect':
-            show({'name': d.name, 'inputs': [asdict(x) for x in d.inputs],
+            from core import reversibility_grade
+            show({'name': d.name, 'reversibility': reversibility_grade(d), 'inputs': [asdict(x) for x in d.inputs],
                   'nodes': [asdict(x) for x in d.nodes], 'outputs': [asdict(x) for x in d.outputs], 'effect_orders': d.orders, 'inferred_orders': d.inferred_orders})
         elif args.command == 'cost': show(d.cost())
         elif args.command == 'deps': show(d.dependencies())

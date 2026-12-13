@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 import random
+import re
 from typing import Callable
 from effects import (Cell, Outcome, Fragment, Footprint, EMPTY, EFFECT_OPS,
                      footprint, execute as execute_effect)
 
 
 import permissions as caps
-from scalar import decimal_text
+from scalar import decimal_text, decimal_int
 
 LANGUAGE_VERSION = '3.10.0-alpha43'
 
@@ -533,7 +534,70 @@ def tokens(values):
     return [v.token if isinstance(v, Permit) else v.permit.token for v in values if isinstance(v, (Permit, File))]
 
 
-INVERSES = frozenset({('inc','dec'), ('dec','inc'), ('reverse','reverse'), ('not','not')})
+def _partial_inverse(node, outputs):
+    if node.op == 'copy' and outputs[0] == outputs[1]:
+        return outputs[:1]
+    if node.op == 'const' and outputs == (node.literal,):
+        return ()
+    if node.op == 'double' and outputs[0] % 2 == 0:
+        return (outputs[0] // 2,)
+    if node.op == 'to_text' and re.fullmatch(r'0|-?[1-9][0-9]*', outputs[0]):
+        return (decimal_int(outputs[0]),)
+    raise DiagramError(f'outside the image of {node.op}')
+
+
+@dataclass(frozen=True)
+class InverseRule:
+    grade: str
+    recover: Callable
+    opposite: str | None = None
+
+
+def _named_inverse(opposite):
+    return InverseRule('invertible', lambda node, outputs: PRIMITIVES[opposite].evaluate(*outputs),
+                       opposite)
+
+
+_INVERSE_RULES = {
+    'inc': _named_inverse('dec'),
+    'dec': _named_inverse('inc'),
+    'reverse': _named_inverse('reverse'),
+    'not': _named_inverse('not'),
+    'id': InverseRule('invertible', lambda node, outputs: outputs),
+    'cell': InverseRule('invertible', lambda node, outputs: (outputs[0].name,)),
+    **{op: InverseRule('partial_inverse', _partial_inverse)
+       for op in ('copy', 'const', 'double', 'to_text')},
+}
+INVERSES = frozenset((op, rule.opposite) for op, rule in _INVERSE_RULES.items()
+                     if rule.opposite is not None)
+
+
+_LOGGED_OPS = frozenset({
+    'drop', 'add', 'mul', 'eq', 'upper', 'concat', 'length', 'is_ok', 'value_or',
+    'get_cell', 'put_cell', 'add_cell', 'alloc_cell', 'free_cell', 'open', 'read', 'close',
+}) | frozenset(caps.SIGNATURES)
+_GRADES = ('invertible', 'partial_inverse', 'logged', 'compensable', 'irreversible')
+
+
+def reversibility_grade(diagram):
+    """Join the primitive grades of a validated concrete graph."""
+    grade = 0
+    for node in diagram.nodes:
+        rule = _INVERSE_RULES.get(node.op)
+        step = rule.grade if rule else 'logged' if node.op in _LOGGED_OPS else 'irreversible'
+        grade = max(grade, _GRADES.index(step))
+    return _GRADES[grade]
+
+
+def recover_inputs(node, outputs):
+    """Recover inputs of a validated primitive node from typed output values."""
+    rule = _INVERSE_RULES.get(node.op)
+    if rule is None:
+        raise DiagramError(f'no executable inverse for {node.op}')
+    outputs = tuple(outputs)
+    if tuple(value_type(x) for x in outputs) != tuple(p.type for p in node.outputs):
+        raise DiagramError(f'inverse of {node.op}: output boundary mismatch')
+    return rule.recover(node, outputs)
 
 
 class Machine:

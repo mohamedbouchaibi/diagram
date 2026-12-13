@@ -1,6 +1,6 @@
 # Reversibility
 
-**Status: decided by the owner on 2026-12-09. Not implemented yet.** The decisions are also summarized in `docs/FUNCTIONAL_LANGUAGE.md` and tracked in `docs/progress.json`. Implementation follows the stages in section 9.
+**Status: decided by the owner on 2026-12-09. The reference runtime implements primitive inverse rules and concrete graph grades. Functional grade inference is pending.** The decisions are also summarized in `docs/FUNCTIONAL_LANGUAGE.md` and tracked in `docs/progress.json`. Implementation follows the stages in section 9.
 
 Guiding principle, in the owner's words: *Diagram never promises more than it can mathematically guarantee, but expresses everything it can guarantee through its language and type system.*
 
@@ -101,7 +101,7 @@ Grades form a five-element chain, so checking reduces to inequalities between gr
 
 ### 5.1 The inverse registry
 
-The two inverse-pair sets in `core.py` are replaced by one registry. Each entry gives:
+The reference runtime uses one registry for primitive inverses. `catlang.py inspect FILE NAME` reports the join of the grades of the nodes in that graph. Empty wiring has grade `invertible`. Each entry gives:
 - the forward primitive and its grade (`invertible` or `partial_inverse`),
 - the executable inverse,
 - for a partial inverse, the domain on which the inverse succeeds.
