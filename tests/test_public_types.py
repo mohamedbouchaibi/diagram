@@ -108,3 +108,18 @@ class PublicTypes(unittest.TestCase):
                 'api.combine(api.select(true),api.select(false))')
             with self.assertRaisesRegex(DiagramError, 'static tensor interference'):
                 ModuleLoader.for_file(root/'main.df').functional(root/'main.df')
+
+    def test_function_result_substitutes_plan_footprints_inside_aggregates(self):
+        path = ROOT / 'examples/permissions.cat'
+        ds = ModuleLoader.for_file(path).cat(path)
+        plans = {name: Plan.import_diagram(ds['write_' + name]) for name in ('left', 'right')}
+        for wrapper in (
+            'let wrap p={item=p} in let r=wrap(left) in let a=r.item in ',
+            'let wrap p=(p,p) in let (a,b)=wrap(left) in ',
+            'let wrap p={items=(p,p)} in let r=wrap(left) in let (a,b)=r.items in ',
+        ):
+            with self.subTest(wrapper=wrapper):
+                with self.assertRaisesRegex(DiagramError, 'static tensor interference'):
+                    prepare(wrapper + 'tensor_plan(a,left)', plans)
+                unit = prepare(wrapper + 'tensor_plan(a,right)', plans)
+                self.assertEqual(unit.plan_info, evaluate(unit).footprint())

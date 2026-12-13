@@ -471,7 +471,9 @@ class Infer:
             self.pattern(pattern, self.infer(rhs, env, ctors), bindings, ctors)
             schemes = {n: self.generalize(env, t) for n, t in bindings.items()}
             self.bind_pattern_effects(pattern, self.plan_info.get(id(rhs)), schemes)
-            return self.infer(body, {**env, **schemes}, ctors)
+            result = self.infer(body, {**env, **schemes}, ctors)
+            self.plan_info[id(e)] = self.plan_info.get(id(body))
+            return result
         if tag=='let':
             _,name,rhs,body,rec=e
             if rec:

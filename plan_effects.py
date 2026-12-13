@@ -94,6 +94,12 @@ def apply(fn, arg, pending):
             return arg
         if isinstance(term, Parallel):
             return parallel(substitute(term.left, obligations), substitute(term.right, obligations), obligations)
+        if isinstance(term, Fields):
+            return Fields(tuple((name, substitute(value, obligations))
+                                for name, value in term.values))
+        if isinstance(term, Parts):
+            return Parts(substitute(term.left, obligations),
+                         substitute(term.right, obligations))
         if isinstance(term, First):
             return First(substitute(term.left, obligations))
         if isinstance(term, Function):
