@@ -1,4 +1,4 @@
-"""Portable typed control-flow blocks over unrestricted scalar values.
+"""Portable typed control-flow blocks over unrestricted scalar and list values.
 
 A register is local to one execution of one block. Operands can refer to its
 parameters and preceding results. Edges simultaneously transfer their listed
@@ -13,11 +13,55 @@ import operator
 
 from bytecode import MAX_BYTES, OPS as GRAPH_OPS
 from core import DiagramError
-from functional import INT64_MAX, INT64_MIN, WORD64_MODULUS, _int64_ops, _word64_ops, setup
+from functional import Cons, EMPTY_LIST, INT64_MAX, INT64_MIN, WORD64_MODULUS, _int64_ops, _word64_ops, setup
 
 FORMAT = 'diagram-flow-v1'
 VALUE_TYPES = {int: 'Int', bool: 'Bool', str: 'Text', type(None): 'Unit'}
 SCALARS = frozenset({'Int', 'Bool', 'Text', 'Unit', 'Int64', 'Word64'})
+
+
+# List references are distinct register types. There is no conversion to or
+# from an integer, even when the native runtime uses integer slot numbers.
+LIST_TYPES = {f'[{t}]': t for t in ('Int', 'Bool', 'Unit', 'Int64', 'Word64')}
+LIST_OPS = {f'list_{element}_{op}': (kind, op)
+            for kind, element in LIST_TYPES.items()
+            for op in ('nil', 'cons', 'empty', 'head', 'tail', 'compare')}
+
+
+def _list_compare(a, b):
+    while a is not b:
+        if a is EMPTY_LIST:
+            return -1
+        if b is EMPTY_LIST:
+            return 1
+        if a.head != b.head:
+            return -1 if a.head < b.head else 1
+        a, b = a.tail, b.tail
+    return 0
+
+
+def _nonempty(value):
+    if value is EMPTY_LIST:
+        raise DiagramError('empty list projection')
+    return value
+
+
+def _argument(value, expected):
+    if expected in LIST_TYPES:
+        if type(value) is list:
+            result = EMPTY_LIST
+            for x in reversed(value):
+                result = Cons(_argument(x, LIST_TYPES[expected]), result)
+            return result
+    elif expected == 'Int64':
+        if type(value) is int and INT64_MIN <= value <= INT64_MAX:
+            return value
+    elif expected == 'Word64':
+        if type(value) is int and 0 <= value < WORD64_MODULUS:
+            return value
+    elif VALUE_TYPES.get(type(value)) == expected:
+        return value
+    raise DiagramError('flow arguments do not match entry parameters')
 
 
 def _operations():
@@ -50,6 +94,14 @@ def _operations():
                              ('le', operator.le), ('gt', operator.gt),
                              ('ge', operator.ge)):
             ops[f'{prefix}_{cmp_name}'] = ((typ, typ), 'Bool', fn)
+    for kind, element in LIST_TYPES.items():
+        prefix = 'list_' + element + '_'
+        ops[prefix+'nil'] = ((), kind, lambda: EMPTY_LIST)
+        ops[prefix+'cons'] = ((element, kind), kind, Cons)
+        ops[prefix+'empty'] = ((kind,), 'Bool', lambda xs: xs is EMPTY_LIST)
+        ops[prefix+'head'] = ((kind,), element, lambda xs: _nonempty(xs).head)
+        ops[prefix+'tail'] = ((kind,), kind, lambda xs: _nonempty(xs).tail)
+        ops[prefix+'compare'] = ((kind, kind), 'Int', _list_compare)
     return ops
 
 
@@ -64,7 +116,7 @@ def _array(value, label):
 
 def _types(value, label):
     sequence = _array(value, label)
-    if any(type(t) is not str or t not in SCALARS for t in sequence):
+    if any(type(t) is not str or (t not in SCALARS and t not in LIST_TYPES) for t in sequence):
         raise DiagramError(f'invalid {label} scalar type')
     return tuple(sequence)
 
@@ -266,17 +318,8 @@ class Program:
             raise DiagramError('flow fuel must be a positive integer')
         if type(args) not in (tuple, list) or len(args) != len(self.params):
             raise DiagramError('flow arguments do not match entry parameters')
-        for value, expected in zip(args, self.params):
-            if expected == 'Int64':
-                ok = type(value) is int and INT64_MIN <= value <= INT64_MAX
-            elif expected == 'Word64':
-                ok = type(value) is int and 0 <= value < WORD64_MODULUS
-            else:
-                ok = VALUE_TYPES.get(type(value)) == expected
-            if not ok:
-                raise DiagramError('flow arguments do not match entry parameters')
         block = self.blocks[0]
-        registers = list(args)
+        registers = [_argument(x, kind) for x, kind in zip(args, self.params)]
         pc = 0
         callers = []
         while fuel is None or fuel:
@@ -300,7 +343,8 @@ class Program:
             if end[0] == 'return':
                 result = tuple(registers[ref] for ref in end[1])
                 if not callers:
-                    return result
+                    return tuple(list(x) if kind in LIST_TYPES else x
+                                 for x, kind in zip(result, self.results))
                 block, pc, registers = callers.pop()
                 registers.extend(result)
                 continue

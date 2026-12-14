@@ -1,6 +1,8 @@
 // Scalar instruction code generation in Diagram. Python supplies checked IR.
 pub type Instr = Const(Int,Int) | ConstW64(Int,Int) | Call(Int,[Int],Int)
   | CallMany(Int,[Int],Int,Int)
+  | ListNil(Int) | ListCons(Int,Int,Int) | ListEmpty(Int,Int)
+  | ListHead(Int,Int) | ListTail(Int,Int) | ListCompare(Int,Int,Bool,Int)
   | Add(Int,Int,Int) | Sub(Int,Int,Int) | Mul(Int,Int,Int)
   | Neg(Int,Int) | Inc(Int,Int) | Dec(Int,Int) | Double(Int,Int)
   | Div(Int,Int,Int) | Mod(Int,Int,Int)
@@ -68,7 +70,21 @@ let emit_end ending = match ending with
       transfer("          ", no, no_refs) ++ "\n" ++
       "        }"
 end in
+let projection field a dest =
+  "        if (!" ++ reg(a) ++ ") { fputs(\"empty list projection\\n\", stderr); return 8; }\n" ++
+  "        int64_t " ++ reg(dest) ++ " = list_cells[" ++ reg(a) ++ "]." ++ field ++ ";"
+in
 let emit op = match op with
+  | ListNil(dest) -> "        int64_t " ++ reg(dest) ++ " = 0;"
+  | ListCons(a,b,dest) ->
+      "        int64_t " ++ reg(dest) ++ ";\n" ++
+      "        if (list_cons(" ++ reg(a) ++ ", " ++ reg(b) ++ ", &" ++ reg(dest) ++ ")) return 8;"
+  | ListEmpty(a,dest) -> "        int64_t " ++ reg(dest) ++ " = !" ++ reg(a) ++ ";"
+  | ListHead(a,dest) -> projection("head",a,dest)
+  | ListTail(a,dest) -> projection("tail",a,dest)
+  | ListCompare(a,b,word,dest) ->
+      "        int64_t " ++ reg(dest) ++ " = list_compare(" ++ reg(a) ++ ", " ++ reg(b) ++
+      ", " ++ (if word then "1" else "0") ++ ");"
   | Const(value,dest) -> "        int64_t " ++ reg(dest) ++ " = " ++ literal(value) ++ ";"
   | ConstW64(value,dest) -> "        int64_t " ++ reg(dest) ++ " = (int64_t)UINT64_C(" ++ to_text(value) ++ ");"
   | Call(target,refs,dest) ->

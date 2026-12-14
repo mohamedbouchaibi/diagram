@@ -5,7 +5,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from core import DiagramError
-from flow_ir import operation_width
+from flow_ir import LIST_OPS, operation_width
+from flow_list_heap import LIST_CODES
 from functional import encode
 from modules import ModuleLoader, evaluate, with_arguments
 
@@ -43,6 +44,10 @@ def _unit(source):
 
 def _variant(op, dest, value_mode):
     tag = op[0]
+    if tag in LIST_OPS:
+        kind, action = LIST_OPS[tag]
+        flags = [kind == '[Word64]'] if action == 'compare' else []
+        return {'constructor': 'List'+action.capitalize(), 'fields': [*op[1:], *flags, dest]}
     if tag in ('const', 'const_i64'):
         if value_mode and type(op[1]) is str:
             from flow_native_text import _bytes_literal, _constant
@@ -115,6 +120,7 @@ def emit_io(program, value_mode):
     """Return per-argument and per-result C lines from the Diagram frontend."""
     from flow_native_bootstrap import io_fragments
     codes = {'Int': 0, 'Bool': 1, 'Unit': 2, 'Text': 3, 'Int64': 4, 'Word64': 5}
+    codes.update(LIST_CODES)
     if any(typ not in codes or (typ == 'Text' and not value_mode)
            for typ in (*program.params, *program.results)):
         raise DiagramError('Diagram native interface received unsupported type')

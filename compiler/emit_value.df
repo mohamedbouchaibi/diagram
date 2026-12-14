@@ -3,6 +3,8 @@
 pub type Instr = Const(Int,Int) | ConstW64(Int,Int) | TextConst(Text,Int,Int)
   | Call(Int,[Int],Int)
   | CallMany(Int,[Int],Int,Int)
+  | ListNil(Int) | ListCons(Int,Int,Int) | ListEmpty(Int,Int)
+  | ListHead(Int,Int) | ListTail(Int,Int) | ListCompare(Int,Int,Bool,Int)
   | Add(Int,Int,Int) | Sub(Int,Int,Int) | Mul(Int,Int,Int)
   | Neg(Int,Int) | Inc(Int,Int) | Dec(Int,Int) | Double(Int,Int)
   | Div(Int,Int,Int) | Mod(Int,Int,Int)
@@ -81,7 +83,24 @@ let text_call name refs dest extra =
   extra ++ ");\n" ++
   "        if (text_status" ++ to_text(dest) ++ ") return text_status" ++ to_text(dest) ++ ";"
 in
+let list_value dest value =
+  "        Value " ++ reg(dest) ++ " = {.n=" ++ value ++ "};"
+in
+let projection field a dest =
+  "        if (!" ++ val(a) ++ ") { fputs(\"empty list projection\\n\", stderr); return 8; }\n" ++
+  list_value(dest,"list_cells[" ++ val(a) ++ "]." ++ field)
+in
 let emit op = match op with
+  | ListNil(dest) -> list_value(dest,"0")
+  | ListCons(a,b,dest) ->
+      "        Value " ++ reg(dest) ++ " = {0};\n" ++
+      "        if (list_cons(" ++ val(a) ++ ", " ++ val(b) ++ ", &" ++ val(dest) ++ ")) return 8;"
+  | ListEmpty(a,dest) -> list_value(dest,"!" ++ val(a))
+  | ListHead(a,dest) -> projection("head",a,dest)
+  | ListTail(a,dest) -> projection("tail",a,dest)
+  | ListCompare(a,b,word,dest) ->
+      list_value(dest,"list_compare(" ++ val(a) ++ ", " ++ val(b) ++ ", " ++
+                 (if word then "1" else "0") ++ ")")
   | Const(value,dest) -> "        Value " ++ reg(dest) ++ " = {.n=" ++ literal(value) ++ "};"
   | ConstW64(value,dest) -> "        Value " ++ reg(dest) ++ " = {.n=(int64_t)UINT64_C(" ++ to_text(value) ++ ")};"
   | TextConst(bytes,size,dest) ->

@@ -8,7 +8,10 @@ import subprocess
 import tempfile
 
 from core import DiagramError
-from flow_ir import OPS, Program, operation_width
+from flow_ir import LIST_OPS, LIST_TYPES, OPS, Program, operation_width
+from flow_list_heap import (HEAP_HEADER, LIST_CODES, heap_setup, reference_list_input,
+                            reference_list_operation, root_declarations, root_maps,
+                            rooted_operation)
 from native import fits, _literal
 
 SUPPORTED = frozenset({'add', 'sub', 'mul', 'neg', 'inc', 'dec', 'double',
@@ -29,6 +32,8 @@ MAX_OPS = 10000
 def reference_operation(op, register):
     """Python reference emitter for the Diagram-authored scalar backend."""
     tag = op[0]
+    if tag in LIST_OPS:
+        return reference_list_operation(op, register)
     dest = f'r{register}'
     if tag in ('const', 'const_i64'):
         value = int(op[1]) if op[1] is not None else 0
@@ -110,6 +115,8 @@ def reference_operation(op, register):
 
 def reference_input(typ, i):
     """Python reference for a scalar CLI argument parser."""
+    if typ in LIST_CODES:
+        return reference_list_input(typ, i)
     if typ == 'Bool':
         return [f'  if (!strcmp(argv[{i+1}], "true") || !strcmp(argv[{i+1}], "1")) input[{i}] = 1;',
                 f'  else if (!strcmp(argv[{i+1}], "false") || !strcmp(argv[{i+1}], "0")) input[{i}] = 0;',
@@ -134,7 +141,9 @@ def reference_input(typ, i):
 def reference_output(typ, i):
     """Python reference for one scalar JSON result."""
     rows = ["  fputc(',', stdout);"] if i else []
-    if typ == 'Bool':
+    if typ in LIST_CODES:
+        rows.append(f'  list_output(output[{i}], {LIST_CODES[typ]-6});')
+    elif typ == 'Bool':
         rows.append(f'  fputs(output[{i}] ? "true" : "false", stdout);')
     elif typ == 'Unit':
         rows.append('  fputs("null", stdout);')
@@ -151,8 +160,10 @@ def emit_c(program):
     if len(program.blocks) > MAX_BLOCKS or sum(len(b.ops) for b in program.blocks) > MAX_OPS:
         raise DiagramError('native flow block/instruction budget exceeded')
     uses_text = False
+    uses_lists = False
     for block in program.blocks:
-        if any(t not in ('Int', 'Bool', 'Unit', 'Text', 'Int64', 'Word64') for t in (*block.signature.params, *block.signature.results)):
+        uses_lists |= any(t in LIST_TYPES for t in (*block.signature.params, *block.signature.results))
+        if any(t not in LIST_TYPES and t not in ('Int', 'Bool', 'Unit', 'Text', 'Int64', 'Word64') for t in (*block.signature.params, *block.signature.results)):
             raise DiagramError('native flow supports only Int, Bool, Unit, Text, Int64 and Word64')
         uses_text |= 'Text' in (*block.signature.params, *block.signature.results)
         for op in block.ops:
@@ -166,12 +177,14 @@ def emit_c(program):
             elif op[0] == 'const_w64':
                 if type(op[1]) is not int or not 0 <= op[1] < (1 << 64):
                     raise DiagramError('native flow Word64 constant out of range')
+            elif op[0] in LIST_OPS:
+                uses_lists = True
             elif op[0] not in ('call', 'call_many') and op[0] not in SUPPORTED and op[0] not in TEXT_OPS:
                 raise DiagramError(f'native flow does not support {op[0]}')
             uses_text |= op[0] in TEXT_OPS
     if uses_text:
         from flow_native_text import emit_c_text
-        return emit_c_text(program)
+        return emit_c_text(program, uses_lists=uses_lists)
     from flow_diagram_codegen import emit_block, emit_case, emit_io, emit_scaffold
     input_rows, output_rows = emit_io(program, False)
     if len(input_rows) != len(program.params) or len(output_rows) != len(program.results):
@@ -180,7 +193,11 @@ def emit_c(program):
     outputs = max(1, len(program.results))
     digest = sha256(program.dumps().encode()).hexdigest()
     scaffold = emit_scaffold(False, width, outputs, digest, len(program.params))
-    lines = [*scaffold['header'], *scaffold['run_open']]
+    maps = root_maps(program) if uses_lists else [{} for _ in program.blocks]
+    lines = list(scaffold['header'])
+    if uses_lists:
+        lines.append(HEAP_HEADER.read_text(encoding='ascii'))
+    lines += scaffold['run_open']
 
     def tick():
         return scaffold['tick']
@@ -195,16 +212,17 @@ def emit_c(program):
     for index, block in enumerate(program.blocks):
         case_open, registers = emit_case(False, index, len(block.signature.params))
         lines += [case_open, *registers]
+        lines += root_declarations(maps[index])
         register = len(block.signature.params)
         diagram_ops, diagram_term = emit_block(block)
         if len(diagram_ops) != len(block.ops):
             raise DiagramError('Diagram scalar codegen omitted an operation')
-        for op, emitted in zip(block.ops, diagram_ops):
+        for position, (op, emitted) in enumerate(zip(block.ops, diagram_ops)):
             lines += tick()
             expected = reference_operation(op, register)
             if emitted != expected:
                 raise DiagramError(f'Diagram scalar codegen disagrees with Python for {op[0]}')
-            lines += emitted
+            lines += rooted_operation(emitted, maps[index].get(position))
             register += operation_width(op)
         lines += tick()
         end = block.end
@@ -225,10 +243,15 @@ def emit_c(program):
         lines.append(scaffold['case_close'])
     lines += scaffold['run_close']
     lines += scaffold['main_open']
+    if uses_lists:
+        lines += heap_setup(program.params)
     for i, (typ, emitted) in enumerate(zip(program.params, input_rows)):
+        if typ in LIST_TYPES:
+            lines.append(f'  list_push(&input_roots[{i}], &input[{i}], 1);')
         if emitted != reference_input(typ, i):
             raise DiagramError(f'Diagram native interface disagrees with Python for argument {i}')
         lines += emitted
+    lines.extend('  list_pop();' for t in program.params if t in LIST_TYPES)
     lines += scaffold['main_middle']
     for i, (typ, emitted) in enumerate(zip(program.results, output_rows)):
         if emitted != reference_output(typ, i):

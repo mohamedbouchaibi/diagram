@@ -304,9 +304,19 @@ class CrossBackend(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)['values'], [a == b])
 
+    def test_list_equality_agrees_on_every_backend(self):
+        source = 'fun (x : Int) y -> [x] == [y]'
+        program = compile_unit(prepare(source))
+        for a, b in ((INT64_MIN, INT64_MAX), (-5, -5)):
+            self.assertEqual(both(self, source, a, b), a == b)
+            self.assertEqual(program.run([a,b]), (a == b,))
+            result = self.native(program, a, b)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['values'], [a == b])
+
     def test_native_rejects_comparisons_it_cannot_compute(self):
         unsupported = {
-            'fun (x : Int) y -> [x] == [y]': 'not support == on \\[Int\\]',
+            'fun (x : Text) y -> [x] == [y]': 'not support == on \\[Text\\]',
             'type Tree = Leaf | Node(Tree, Int, Tree) deriving Eq, Ord; fun x -> Leaf == Node(Leaf, x, Leaf)': 'recursive data type',
             'type Color = Red | Blue deriving Eq, Ord; fun (c : Color) -> c == Red': 'entry boundary does not support data type',
         }

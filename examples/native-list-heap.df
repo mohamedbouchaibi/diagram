@@ -1,0 +1,14 @@
+// A rolling window of the last two samples, plus a shared input suffix.
+// The window stays bounded even when the loop runs millions of times.
+let rec sample remaining window =
+  if remaining <= 0 then window
+  else match window with
+    [] -> sample(remaining-1, [remaining])
+  | [last, .._] -> sample(remaining-1, [remaining, last])
+  end
+in
+fun count (suffix: [Int]) ->
+  let left = [11, ..suffix] in
+  let right = [22, ..suffix] in
+  let window = sample(count, []) in
+  {left, right, window}

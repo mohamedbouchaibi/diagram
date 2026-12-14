@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from core import DiagramError
-from flow_ir import OPS, Program, SCALARS, VALUE_TYPES
+from flow_ir import LIST_TYPES, OPS, Program, SCALARS, VALUE_TYPES
 from functional import (INT64_MAX, INT64_MIN, WORD64_MODULUS, Morphism,
                         RecordType, Ty, Var, map_children, pretty)
 from flow_graph import inline_graph
@@ -21,6 +21,10 @@ FIXED_WIDTH_OPS = {
 
 
 def scalar_type(typ):
+    if isinstance(typ, Ty) and typ.name == '#list' and len(typ.args) == 1:
+        item = typ.args[0]
+        if isinstance(item, Ty) and not item.args and f'[{item.name}]' in LIST_TYPES:
+            return f'[{item.name}]'
     if isinstance(typ, Ty) and typ.name in SCALARS and not typ.args:
         return typ.name
     raise DiagramError('flow compilation requires monomorphic scalar types')
@@ -140,10 +144,24 @@ def pattern_names(pattern):
     raise DiagramError('native flow requires a structural binding pattern')
 
 
+def _list_case(pattern):
+    """Expose one layer of a checked list pattern for coverage and lowering."""
+    while pattern[0] == 'list' and not pattern[1] and pattern[2] is not None:
+        pattern = pattern[2]
+    if pattern[0] != 'list':
+        return pattern
+    _, items, tail = pattern
+    if not items:
+        return ('nil',)
+    return ('cons', items[0], ('list', items[1:], tail))
+
+
 def _is_irrefutable(pattern, typ, adts):
     tag = pattern[0]
     if tag in ('wild', 'bind'):
         return True
+    if tag == 'list':
+        return _list_case(pattern)[0] in ('wild', 'bind')
     if tag == 'lit':
         return isinstance(typ, Ty) and typ.name == 'Unit' and pattern[1] is None
     if tag == 'pair' and isinstance(typ, Ty) and typ.name == 'Pair':
@@ -173,6 +191,23 @@ def _is_exhaustive(patterns, typ, adts, ctor_lookup):
         if any(all(_is_irrefutable(p, t, adts) for p, t in zip(row, types)) for row in rows):
             return True
         t0, rest = types[0], types[1:]
+        if isinstance(t0, Ty) and t0.name == '#list':
+            nil, cons, defaults = [], [], []
+            for row in rows:
+                case = _list_case(row[0])
+                if case[0] in ('wild', 'bind'):
+                    defaults.append(row[1:])
+                    nil.append(row[1:])
+                    cons.append((('wild',), ('wild',), *row[1:]))
+                elif case[0] == 'nil':
+                    nil.append(row[1:])
+                elif case[0] == 'cons':
+                    cons.append((*case[1:], *row[1:]))
+            # A wildcard tail has no finite depth. Stop expanding it once
+            # every row in the column is a wildcard.
+            if len(defaults) == len(rows):
+                return check_rows(defaults, rest)
+            return check_rows(nil, rest) and check_rows(cons, (t0.args[0], t0, *rest))
         # Unwrap pair / record / Bool / finite ADT on column 0.
         if isinstance(t0, Ty) and t0.name == 'Pair' and len(t0.args) == 2:
             expanded = []
@@ -291,6 +326,8 @@ class Compiler:
         return register
 
     def default_scalar(self, kind, block):
+        if kind in LIST_TYPES:
+            return self.emit(block, f'list_{LIST_TYPES[kind]}_nil', result=kind)
         if kind == 'Int':
             return self.emit(block, 'const', 0, result='Int')
         if kind == 'Bool':
@@ -660,6 +697,12 @@ class Compiler:
         return join_block, len(types), base_local
 
     def _compare_scalar(self, kind, left, right, typ, block, env):
+        if typ in LIST_TYPES:
+            cmp = self.emit(block, f'list_{LIST_TYPES[typ]}_compare', left, right, result='Int')
+            if kind == 'cmp':
+                return block, cmp, env
+            zero = self.emit(block, 'const', 0, result='Int')
+            return self._compare_scalar(kind, cmp, zero, 'Int', block, env)
         if typ == 'Unit':
             return block, self._equal_const(kind, block), env
         if typ == 'Bool':
@@ -866,6 +909,33 @@ class Compiler:
         if tag == 'bind':
             bindings[pattern[1]] = shape[1] if shape[0] == 'leaf' else shape
             return block, env
+        if tag == 'list':
+            kind = scalar_type(typ)
+            prefix = f'list_{LIST_TYPES[kind]}_'
+            tmp = f'\0list{self.temporary}'
+            self.temporary += 1
+            work = {**env, tmp: shape[1]}
+            while True:
+                case = _list_case(pattern)
+                if case[0] in ('wild', 'bind'):
+                    break
+                empty = self.emit(block, prefix+'empty', work[tmp], result='Bool')
+                _, regs, types, local = self.capture(block, work)
+                ok = self.new_block(types, self.current_result)
+                yes, no = [ok, regs], [fail_block, self.capture_values(work, fail_names)]
+                if case[0] == 'cons':
+                    yes, no = no, yes
+                self.blocks[block]['end'] = ['branch', empty, *yes, *no]
+                block, work = ok, local
+                if case[0] == 'nil':
+                    break
+                if case[1][0] not in ('bind', 'wild'):
+                    head = self.emit(block, prefix+'head', work[tmp], result=LIST_TYPES[kind])
+                    block, work = self._test_pattern(case[1], ('leaf', head), typ.args[0],
+                                                     block, work, fail_block, fail_names, bindings)
+                work[tmp] = self.emit(block, prefix+'tail', work[tmp], result=kind)
+                pattern = case[2]
+            return block, {k: v for k, v in work.items() if k != tmp}
         if tag == 'lit':
             if isinstance(typ, Ty) and typ.name == 'Unit':
                 return block, env
@@ -932,25 +1002,40 @@ class Compiler:
             return block, {k: v for k, v in work_env.items() if k != tmp}
         raise DiagramError(f'native flow does not support pattern {tag}')
 
-    def _extract_bindings(self, pattern, shape, bindings):
+    def _extract_bindings(self, pattern, shape, bindings, block):
         tag = pattern[0]
         if tag == 'wild' or tag == 'lit':
             return
         if tag == 'bind':
             bindings[pattern[1]] = shape[1] if shape[0] == 'leaf' else shape
             return
+        if tag == 'list':
+            cursor = shape[1]
+            kind = self.blocks[block]['types'][cursor]
+            prefix = f'list_{LIST_TYPES[kind]}_'
+            while True:
+                case = _list_case(pattern)
+                if case[0] != 'cons':
+                    if case[0] == 'bind':
+                        bindings[case[1]] = cursor
+                    return
+                if case[1][0] == 'bind':
+                    bindings[case[1][1]] = self.emit(block, prefix+'head', cursor,
+                                                       result=LIST_TYPES[kind])
+                cursor = self.emit(block, prefix+'tail', cursor, result=kind)
+                pattern = case[2]
         if tag == 'pair':
-            self._extract_bindings(pattern[1], shape[1], bindings)
-            self._extract_bindings(pattern[2], shape[2], bindings)
+            self._extract_bindings(pattern[1], shape[1], bindings, block)
+            self._extract_bindings(pattern[2], shape[2], bindings, block)
             return
         if tag == 'record':
             for key, subp in pattern[1]:
-                self._extract_bindings(subp, shape[1][key], bindings)
+                self._extract_bindings(subp, shape[1][key], bindings, block)
             return
         if tag == 'ctor':
             _, rank = self.ctor_lookup[pattern[1]]
             for subp, field_shape in zip(pattern[2], shape[3][rank]):
-                self._extract_bindings(subp, field_shape, bindings)
+                self._extract_bindings(subp, field_shape, bindings, block)
             return
         raise DiagramError(f'native flow does not support pattern {tag}')
 
@@ -984,7 +1069,7 @@ class Compiler:
                     pattern, env[temporary], subject.type, block, env, fallback, names, dummy
                 )
             bindings = {}
-            self._extract_bindings(pattern, arm_env[temporary], bindings)
+            self._extract_bindings(pattern, arm_env[temporary], bindings, arm_block)
             local = dict(arm_env)
             saved = {}
             for bname in bindings:
@@ -1019,7 +1104,8 @@ class Compiler:
 
     def match(self, expr, block, env, *, tail, aggregate=False):
         subject, *arms = expr.children
-        if aggregate_type(subject.type, self.adts):
+        if (aggregate_type(subject.type, self.adts) or
+                isinstance(subject.type, Ty) and subject.type.name == '#list'):
             return self._match_general(expr, block, env, tail=tail, aggregate=aggregate)
         kind = scalar_type(subject.type)
         patterns = expr.data
@@ -1106,6 +1192,16 @@ class Compiler:
 
     def value(self, expr, block, env):
         op = expr.op
+        if op == 'list':
+            kind = scalar_type(expr.type)
+            prefix = f'list_{LIST_TYPES[kind]}_'
+            # Evaluate elements and the optional tail from left to right,
+            # then build immutable cells from the tail back to the head.
+            block, refs, env = self.arguments(expr.children, block, env)
+            tail = refs.pop() if expr.data[1] else self.emit(block, prefix+'nil', result=kind)
+            for head in reversed(refs):
+                tail = self.emit(block, prefix+'cons', head, tail, result=kind)
+            return block, tail, env
         if op == 'match':
             return self.match(expr, block, env, tail=False)
         if op == 'lit':

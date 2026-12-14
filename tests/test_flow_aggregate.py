@@ -404,8 +404,9 @@ class AggregateFlow(unittest.TestCase):
                 self.assertIn('division by zero', failure.stderr)
 
     def test_unsupported_dynamic_aggregate_boundaries_remain_explicit(self):
+        self.assertEqual(compile_unit(prepare('fun n -> [n,n+1]')).run([3]), ([3, 4],))
         with self.assertRaisesRegex(DiagramError, 'monomorphic scalar'):
-            compile_unit(prepare('fun n -> [n,n+1]'))
+            compile_unit(prepare('fun n -> [[n,n+1]]'))
         with self.assertRaisesRegex(DiagramError, 'monomorphic scalar'):
             compile_unit(prepare('fun pair -> fst(pair)'))
         with self.assertRaisesRegex(DiagramError, 'closed record'):

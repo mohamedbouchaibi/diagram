@@ -1,12 +1,17 @@
 // Native-compilable typed CLI boundary emitter.
 // -1 kind omits a missing input or output; U+001F separates the two.
 // Generate the standalone executable's typed command-line boundary in Diagram.
+// Scalar list codes add 6 to the element code (Text excluded).
 // Type codes: 0 Int, 1 Bool, 2 Unit, 3 Text, 4 Int64, 5 Word64. Mode true uses Value registers.
 let num n = to_text(n) in
 let input mode kind index =
   let i = num(index) in let arg = num(index + 1) in
   let target = if mode then "input[" ++ i ++ "].n" else "input[" ++ i ++ "]" in
-  if kind == 1 then
+  if kind >= 6 then
+    "  if (list_input(argv[" ++ arg ++ "], " ++ num(kind-6) ++ ", &" ++ target ++ ")) {\n" ++
+    "    fputs(\"invalid list argument\\n\", stderr); return 2;\n" ++
+    "  }"
+  else if kind == 1 then
     "  if (!strcmp(argv[" ++ arg ++ "], \"true\") || !strcmp(argv[" ++ arg ++ "], \"1\")) " ++ target ++ " = 1;\n" ++
     "  else if (!strcmp(argv[" ++ arg ++ "], \"false\") || !strcmp(argv[" ++ arg ++ "], \"0\")) " ++ target ++ " = 0;\n" ++
     "  else { fputs(\"expected Boolean argument\\n\", stderr); return 2; }"
@@ -38,7 +43,8 @@ let output mode kind index =
   let field = if mode then "output[" ++ i ++ "].n" else "output[" ++ i ++ "]" in
   let prefix = if index == 0 then "" else "  fputc(',', stdout);\n" in
   prefix ++
-  (if kind == 1 then "  fputs(" ++ field ++ " ? \"true\" : \"false\", stdout);"
+  (if kind >= 6 then "  list_output(" ++ field ++ ", " ++ num(kind-6) ++ ");"
+   else if kind == 1 then "  fputs(" ++ field ++ " ? \"true\" : \"false\", stdout);"
    else if kind == 2 then "  fputs(\"null\", stdout);"
    else if kind == 3 then "  json_text(output[" ++ i ++ "]);"
    else if kind == 5 then "  printf(\"%\" PRIu64, (uint64_t)" ++ field ++ ");"

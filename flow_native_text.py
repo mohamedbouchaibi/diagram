@@ -11,6 +11,10 @@ from pathlib import Path
 
 from core import DiagramError
 from native import _literal
+from flow_ir import LIST_OPS, LIST_TYPES
+from flow_list_heap import (HEAP_HEADER, LIST_CODES, heap_setup, reference_list_input,
+                            reference_list_operation, root_declarations, root_maps,
+                            rooted_operation)
 
 MAX_TEXT_CONSTANT = 65536
 MAX_TEXT_MEMORY = 16 * 1024 * 1024
@@ -917,6 +921,8 @@ def reference_operation(op, register):
     """Python reference for a single Value-register C operation."""
     rows = []
     tag = op[0]
+    if tag in LIST_OPS:
+        return reference_list_operation(op, register, value_mode=True)
     dest = f'r{register}'
     if tag in ('const', 'const_i64'):
         value = op[1]
@@ -1046,6 +1052,8 @@ def reference_terminator(end):
 
 def reference_input(typ, i):
     """Python reference for a Value-register CLI argument parser."""
+    if typ in LIST_CODES:
+        return reference_list_input(typ, i, '.n')
     if typ == 'Bool':
         return [f'  if (!strcmp(argv[{i+1}], "true") || !strcmp(argv[{i+1}], "1")) input[{i}].n = 1;',
                 f'  else if (!strcmp(argv[{i+1}], "false") || !strcmp(argv[{i+1}], "0")) input[{i}].n = 0;',
@@ -1074,7 +1082,9 @@ def reference_input(typ, i):
 def reference_output(typ, i):
     """Python reference for one Value-register JSON result."""
     rows = ["  fputc(',', stdout);"] if i else []
-    if typ == 'Bool':
+    if typ in LIST_CODES:
+        rows.append(f'  list_output(output[{i}].n, {LIST_CODES[typ]-6});')
+    elif typ == 'Bool':
         rows.append(f'  fputs(output[{i}].n ? "true" : "false", stdout);')
     elif typ == 'Unit':
         rows.append('  fputs("null", stdout);')
@@ -1087,7 +1097,7 @@ def reference_output(typ, i):
     return rows
 
 
-def emit_c_text(program):
+def emit_c_text(program, *, uses_lists=False):
     from flow_ir import operation_width
     from flow_diagram_codegen import emit_value_block, emit_case, emit_io, emit_scaffold
     if any(len(b.signature.params) > MAX_TEXT_WIDTH for b in program.blocks):
@@ -1103,6 +1113,9 @@ def emit_c_text(program):
     uses_upper = any(op[0] == 'upper' for b in program.blocks for op in b.ops)
     scaffold = emit_scaffold(True, width, outputs, digest, len(program.params), MAX_TEXT_MEMORY)
     lines = [*scaffold['header'], *RUNTIME.splitlines()]
+    maps = root_maps(program) if uses_lists else [{} for _ in program.blocks]
+    if uses_lists:
+        lines.append(HEAP_HEADER.read_text(encoding='ascii'))
     if uses_upper:
         lines += UPPER_RUNTIME.splitlines()
         for code, value in _upper_table():
@@ -1116,16 +1129,17 @@ def emit_c_text(program):
     for index, block in enumerate(program.blocks):
         case_open, registers = emit_case(True, index, len(block.signature.params))
         lines += [case_open, *registers]
+        lines += root_declarations(maps[index])
         register = len(block.signature.params)
         diagram_ops, diagram_end = emit_value_block(block)
         if len(diagram_ops) != len(block.ops):
             raise DiagramError('Diagram Value codegen omitted an operation')
-        for op, emitted in zip(block.ops, diagram_ops):
+        for position, (op, emitted) in enumerate(zip(block.ops, diagram_ops)):
             lines += tick()
             expected = reference_operation(op, register)
             if emitted != expected:
                 raise DiagramError(f'Diagram Value codegen disagrees with Python for {op[0]}')
-            lines += emitted
+            lines += rooted_operation(emitted, maps[index].get(position), '.n')
             register += operation_width(op)
         lines += tick()
         expected_end = reference_terminator(block.end)
@@ -1135,10 +1149,15 @@ def emit_c_text(program):
         lines.append(scaffold['case_close'])
     lines += scaffold['run_close']
     lines += scaffold['main_open']
+    if uses_lists:
+        lines += heap_setup(program.params)
     for i, (typ, emitted) in enumerate(zip(program.params, input_rows)):
+        if typ in LIST_TYPES:
+            lines.append(f'  list_push(&input_roots[{i}], &input[{i}].n, 1);')
         if emitted != reference_input(typ, i):
             raise DiagramError(f'Diagram native interface disagrees with Python for argument {i}')
         lines += emitted
+    lines.extend('  list_pop();' for t in program.params if t in LIST_TYPES)
     lines += scaffold['main_middle']
     for i, (typ, emitted) in enumerate(zip(program.results, output_rows)):
         if emitted != reference_output(typ, i):
