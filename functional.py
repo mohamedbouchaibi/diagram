@@ -12,6 +12,7 @@ import functools
 import re
 import json
 import operator
+import os
 import sys
 import threading
 import plan_effects
@@ -723,6 +724,12 @@ class Parser:
             self.derives[n] = frozenset(classes)
         self.expect(';'); return n,ps,tuple(cs)
     def parse(self):
+        if self.i == 0 and os.environ.get('DIAGRAM_PARSER') == 'native':
+            from flow_parser import parse
+            tree = parse(self)
+            if tree is not None:
+                self.i = len(self.ts)
+                return [], tree
         ds=[]
         while self.peek() == 'type' or self.ts[self.i:self.i+2] == ['pub', 'type']:
             public = self.take('pub')
@@ -811,23 +818,28 @@ class Parser:
         precedence = {'||': 1, '&&': 2, '==': 3, '!=': 3, '<': 3, '<=': 3,
                       '>': 3, '>=': 3, '+': 4, '-': 4, '++': 4,
                       '*': 5, '/': 5, '%': 5}
-        operations = {'==': 'eq', '!=': 'eq', '<': 'lt', '<=': 'le',
-                      '>': 'gt', '>=': 'ge', '+': 'add', '-': 'sub',
-                      '++': 'concat',
-                      '*': 'mul', '/': 'div_int', '%': 'mod_int'}
         while self.peek() in precedence and precedence[self.peek()] >= minp:
             op = self.peek()
             op_index = self.i
             self.i += 1
             y = self.binary(precedence[op] + 1)
-            if op == '&&':
-                x = self.mark(('if', x, y, ('lit', False)), op_index)
-            elif op == '||':
-                x = self.mark(('if', x, ('lit', True), y), op_index)
-            else:
-                x = self.mark(('app', ('app', ('var', '#operator:'+operations[op]), x), y), op_index)
-                if op == '!=':
-                    x = self.mark(('app', ('var', '#operator:not'), x), op_index)
+            x = self.binary_node(op_index, x, y)
+        return x
+
+    def binary_node(self, op_index, x, y):
+        op = self.ts[op_index]
+        operations = {'==': 'eq', '!=': 'eq', '<': 'lt', '<=': 'le',
+                      '>': 'gt', '>=': 'ge', '+': 'add', '-': 'sub',
+                      '++': 'concat',
+                      '*': 'mul', '/': 'div_int', '%': 'mod_int'}
+        if op == '&&':
+            x = self.mark(('if', x, y, ('lit', False)), op_index)
+        elif op == '||':
+            x = self.mark(('if', x, ('lit', True), y), op_index)
+        else:
+            x = self.mark(('app', ('app', ('var', '#operator:'+operations[op]), x), y), op_index)
+            if op == '!=':
+                x = self.mark(('app', ('var', '#operator:not'), x), op_index)
         return x
     def call(self):
         start = self.i

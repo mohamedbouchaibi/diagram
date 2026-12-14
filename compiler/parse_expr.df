@@ -1,0 +1,104 @@
+// Parse a token-kind stream into postfix syntax. Each input character is one
+// source token. A negative cursor encodes the first unexpected token as -i-1.
+let fail i = (0 - i - 1, "") in
+let emit tag i = tag ++ to_text(i) ++ ";" in
+let precedence op =
+  if op == "|" then 1
+  else if op == "&" then 2
+  else if op == "q" || op == "n" || op == "<" || op == ">" || op == "L" || op == "G" then 3
+  else if op == "+" || op == "-" || op == "C" then 4
+  else if op == "*" || op == "/" || op == "%" then 5
+  else 0
+in
+let rec names s i =
+  if char_at(s,i) == "v" then names(s,i+1) else i
+in
+let rec bind first stop out =
+  if stop <= first then out else bind(first,stop-1,out ++ emit("f",stop-1))
+in
+let rec expr s i =
+  let token = char_at(s,i) in
+  if token == "I" then
+    let (j,c) = expr(s,i+1) in
+    if j < 0 then (j,c) else if char_at(s,j) != "T" then fail(j) else
+    let (k,a) = expr(s,j+1) in
+    if k < 0 then (k,a) else if char_at(s,k) != "E" then fail(k) else
+    let (m,b) = expr(s,k+1) in
+    if m < 0 then (m,b) else (m,c ++ a ++ b ++ emit("i",i))
+  else if token == "F" then
+    let j = names(s,i+1) in
+    if j == i+1 || char_at(s,j) != "A" then fail(j) else
+    let (k,body) = expr(s,j+1) in
+    if k < 0 then (k,body) else (k,bind(i+1,j,body))
+  else if token == "B" then
+    if char_at(s,i+1) == "R" then group(s,i+2,i,"")
+    else if char_at(s,i+1) == "(" then
+      if char_at(s,i+2) != "v" || char_at(s,i+3) != "," ||
+         char_at(s,i+4) != "v" || char_at(s,i+5) != ")" ||
+         char_at(s,i+6) != "=" then fail(i+1)
+      else binding(s,i+6,i+6,i,"t")
+    else
+      let j = names(s,i+1) in
+      if j == i+1 || char_at(s,j) != "=" then fail(j)
+      else binding(s,i+2,j,i+1,"b")
+  else binary(s,i,1)
+and binding s first j index tag =
+  let (k,rhs) = expr(s,j+1) in
+  if k < 0 then (k,rhs) else if char_at(s,k) != "N" then fail(k) else
+  let (m,body) = expr(s,k+1) in
+  if m < 0 then (m,body)
+  else (m,bind(first,j,rhs) ++ body ++ emit(tag,index))
+and group s first start out =
+  let j = names(s,first) in
+  if first == j || char_at(s,j) != "=" then fail(j) else
+  let (k,rhs) = expr(s,j+1) in
+  if k < 0 then (k,rhs) else
+  let next = out ++ bind(first+1,j,rhs) ++ emit("g",first) in
+  if char_at(s,k) == "D" then group(s,k+1,start,next)
+  else if char_at(s,k) != "N" then fail(k) else
+  let (m,body) = expr(s,k+1) in
+  if m < 0 then (m,body) else (m,next ++ body ++ emit("z",start))
+and binary s i limit =
+  let (j,out) = unary(s,i) in
+  more(s,j,limit,out)
+and more s i limit out =
+  let rank = precedence(char_at(s,i)) in
+  if i < 0 || rank < limit then (i,out) else
+  let (j,right) = binary(s,i+1,rank+1) in
+  if j < 0 then (j,right) else more(s,j,limit,out ++ right ++ emit("o",i))
+and unary s i =
+  let token = char_at(s,i) in
+  if token == "-" then
+    let (j,out) = unary(s,i+1) in
+    if j < 0 then (j,out) else (j,out ++ emit("m",i))
+  else if token == "v" || token == "l" then suffix(s,i+1,emit(token,i))
+  else if token != "(" then fail(i)
+  else if char_at(s,i+1) == ")" then suffix(s,i+2,emit("u",i))
+  else
+    let (j,left) = expr(s,i+1) in
+    if j < 0 then (j,left)
+    else if char_at(s,j) == ")" then suffix(s,j+1,left ++ emit("c",i))
+    else if char_at(s,j) != "," then fail(j) else
+    let (k,right) = expr(s,j+1) in
+    if k < 0 then (k,right) else if char_at(s,k) != ")" then fail(k)
+    else suffix(s,k+1,left ++ right ++ emit("p",i))
+and suffix s i out =
+  if char_at(s,i) == "." then
+    if char_at(s,i+1) != "v" then fail(i+1)
+    else suffix(s,i+2,out ++ emit("d",i+1))
+  else if char_at(s,i) != "(" then (i,out ++ emit("e",i-1))
+  else if char_at(s,i+1) == ")" then suffix(s,i+2,out ++ emit("w",i) ++ emit("a",i))
+  else arguments(s,i+1,out)
+and arguments s i out =
+  let (j,arg) = expr(s,i) in
+  if j < 0 then (j,arg) else
+  let next = out ++ arg ++ emit("a",i) in
+  if char_at(s,j) == "," then arguments(s,j+1,next)
+  else if char_at(s,j) == ")" then suffix(s,j+1,next)
+  else fail(j)
+in
+fun stream ->
+  let (pos,tree) = expr(stream,0) in
+  if pos < 0 then "!" ++ to_text(0-pos-1)
+  else if pos != length(stream) then "!" ++ to_text(pos)
+  else tree
