@@ -724,12 +724,6 @@ class Parser:
             self.derives[n] = frozenset(classes)
         self.expect(';'); return n,ps,tuple(cs)
     def parse(self):
-        if self.i == 0 and os.environ.get('DIAGRAM_PARSER') == 'native':
-            from flow_parser import parse
-            tree = parse(self)
-            if tree is not None:
-                self.i = len(self.ts)
-                return [], tree
         ds=[]
         while self.peek() == 'type' or self.ts[self.i:self.i+2] == ['pub', 'type']:
             public = self.take('pub')
@@ -738,6 +732,12 @@ class Parser:
             ds.append(declaration)
             if public:
                 self.public_types.add(declaration[0])
+        if os.environ.get('DIAGRAM_PARSER') == 'native':
+            from flow_parser import parse
+            tree = parse(self)
+            if tree is not None:
+                self.i = len(self.ts)
+                return ds, tree
         e = ('lit', None) if self.public_types and self.peek() == '<EOF>' else self.expr()
         self.expect('<EOF>'); return ds,e
     def expr(self):

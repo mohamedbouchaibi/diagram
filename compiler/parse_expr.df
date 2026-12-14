@@ -10,11 +10,26 @@ let precedence op =
   else if op == "*" || op == "/" || op == "%" then 5
   else 0
 in
-let rec names s i =
-  if char_at(s,i) == "v" then names(s,i+1) else i
+// The adapter checks pattern syntax. Find the first arrow or the end of
+// a balanced structural binding, preserving original token positions.
+let rec arrow_at s i =
+  let t = char_at(s,i) in
+  if t == "" || t == "A" then i else arrow_at(s,i+1)
 in
-let rec bind first stop out =
-  if stop <= first then out else bind(first,stop-1,out ++ emit("f",stop-1))
+let rec closing s i depth =
+  let t = char_at(s,i) in
+  if t == "" || depth == 0 then i
+  else if t == "(" || t == "{" || t == "[" then closing(s,i+1,depth+1)
+  else if t == ")" || t == "}" || t == "]" then closing(s,i+1,depth-1)
+  else closing(s,i+1,depth)
+in
+let rec params s i out =
+  let t = char_at(s,i) in
+  if t == "v" then params(s,i+1,emit("f",i) ++ out)
+  else if t == "(" then
+    let j = closing(s,i+1,1) in
+    if char_at(s,j-1) != ")" then fail(i) else params(s,j,emit("f",i) ++ out)
+  else (i,out)
 in
 let rec expr s i =
   let token = char_at(s,i) in
@@ -25,35 +40,49 @@ let rec expr s i =
     if k < 0 then (k,a) else if char_at(s,k) != "E" then fail(k) else
     let (m,b) = expr(s,k+1) in
     if m < 0 then (m,b) else (m,c ++ a ++ b ++ emit("i",i))
+  else if token == "M" then
+    let (j,value) = expr(s,i+1) in
+    if j < 0 then (j,value) else if char_at(s,j) != "W" then fail(j)
+    else arms(s,if char_at(s,j+1) == "P" then j+2 else j+1,i,value)
   else if token == "F" then
-    let j = names(s,i+1) in
-    if j == i+1 || char_at(s,j) != "A" then fail(j) else
+    let (j,args) = params(s,i+1,"") in
+    if j < 0 then (j,args) else if j == i+1 || char_at(s,j) != "A" then fail(j) else
     let (k,body) = expr(s,j+1) in
-    if k < 0 then (k,body) else (k,bind(i+1,j,body))
+    if k < 0 then (k,body) else (k,body ++ args)
   else if token == "B" then
     if char_at(s,i+1) == "R" then group(s,i+2,i,"")
-    else if char_at(s,i+1) == "(" then
-      if char_at(s,i+2) != "v" || char_at(s,i+3) != "," ||
-         char_at(s,i+4) != "v" || char_at(s,i+5) != ")" ||
-         char_at(s,i+6) != "=" then fail(i+1)
-      else binding(s,i+6,i+6,i,"t")
+    else if char_at(s,i+1) == "(" || char_at(s,i+1) == "{" then
+      let j = closing(s,i+2,1) in
+      if char_at(s,j) != "=" then fail(j)
+      else binding(s,"",j,i,"t")
     else
-      let j = names(s,i+1) in
-      if j == i+1 || char_at(s,j) != "=" then fail(j)
-      else binding(s,i+2,j,i+1,"b")
+      if char_at(s,i+1) != "v" then fail(i+1) else
+      let (j,args) = params(s,i+2,"") in
+      if j < 0 then (j,args) else if char_at(s,j) != "=" then fail(j)
+      else binding(s,args,j,i+1,"b")
   else binary(s,i,1)
-and binding s first j index tag =
+and arms s i start out =
+  let j = arrow_at(s,i) in
+  if i == j || char_at(s,j) != "A" then fail(j) else
+  let (k,body) = expr(s,j+1) in
+  if k < 0 then (k,body) else
+  let next = out ++ body ++ emit("q",i) in
+  if char_at(s,k) == "P" then arms(s,k+1,start,next)
+  else if char_at(s,k) == "K" then (k+1,next ++ emit("M",start))
+  else fail(k)
+and binding s args j index tag =
   let (k,rhs) = expr(s,j+1) in
   if k < 0 then (k,rhs) else if char_at(s,k) != "N" then fail(k) else
   let (m,body) = expr(s,k+1) in
   if m < 0 then (m,body)
-  else (m,bind(first,j,rhs) ++ body ++ emit(tag,index))
+  else (m,rhs ++ args ++ body ++ emit(tag,index))
 and group s first start out =
-  let j = names(s,first) in
-  if first == j || char_at(s,j) != "=" then fail(j) else
+  if char_at(s,first) != "v" then fail(first) else
+  let (j,args) = params(s,first+1,"") in
+  if j < 0 then (j,args) else if char_at(s,j) != "=" then fail(j) else
   let (k,rhs) = expr(s,j+1) in
   if k < 0 then (k,rhs) else
-  let next = out ++ bind(first+1,j,rhs) ++ emit("g",first) in
+  let next = out ++ rhs ++ args ++ emit("g",first) in
   if char_at(s,k) == "D" then group(s,k+1,start,next)
   else if char_at(s,k) != "N" then fail(k) else
   let (m,body) = expr(s,k+1) in
@@ -71,17 +100,57 @@ and unary s i =
   if token == "-" then
     let (j,out) = unary(s,i+1) in
     if j < 0 then (j,out) else (j,out ++ emit("m",i))
+  else if token == "v" && char_at(s,i+1) == "Q" then
+    if char_at(s,i+2) != "v" then fail(i+2)
+    else suffix(s,i+3,emit("V",i))
   else if token == "v" || token == "l" then suffix(s,i+1,emit(token,i))
+  else if token == "[" then
+    if char_at(s,i+1) == "]" then suffix(s,i+2,emit("s",i))
+    else items(s,i+1,i,"")
+  else if token == "{" then
+    let head = char_at(s,i+1) in
+    let after = char_at(s,i+2) in
+    if head == "}" then suffix(s,i+2,emit("h",i))
+    else if head == "v" && (after == "=" || after == "," || after == "}") then
+      fields(s,i+1,i,"","h")
+    else
+      let (j,base) = expr(s,i+1) in
+      if j < 0 then (j,base)
+      else if char_at(s,j) != "W" then fail(j)
+      else fields(s,j+1,i,base,"j")
   else if token != "(" then fail(i)
   else if char_at(s,i+1) == ")" then suffix(s,i+2,emit("u",i))
   else
     let (j,left) = expr(s,i+1) in
     if j < 0 then (j,left)
     else if char_at(s,j) == ")" then suffix(s,j+1,left ++ emit("c",i))
+    else if char_at(s,j) == ":" then annotation(s,j,i,left)
     else if char_at(s,j) != "," then fail(j) else
     let (k,right) = expr(s,j+1) in
-    if k < 0 then (k,right) else if char_at(s,k) != ")" then fail(k)
+    if k < 0 then (k,right)
+    else if char_at(s,k) == ":" then annotation(s,k,i,left ++ right ++ emit("P",i))
+    else if char_at(s,k) != ")" then fail(k)
     else suffix(s,k+1,left ++ right ++ emit("p",i))
+and annotation s i start out =
+  let j = closing(s,i+1,1) in
+  if char_at(s,j-1) != ")" then fail(j)
+  else suffix(s,j,out ++ emit("T",i) ++ emit("e",start))
+and items s i start out =
+  let tail = char_at(s,i) == "." && char_at(s,i+1) == "." in
+  let (j,value) = expr(s,if tail then i+2 else i) in
+  if j < 0 then (j,value) else
+  let next = out ++ value ++ emit(if tail then "y" else "x",i) in
+  if char_at(s,j) == "]" then suffix(s,j+1,next ++ emit("s",start))
+  else if not(tail) && char_at(s,j) == "," then items(s,j+1,start,next)
+  else fail(j)
+and fields s i start out tag =
+  if char_at(s,i) != "v" then fail(i) else
+  let (j,value) = if char_at(s,i+1) == "=" then expr(s,i+2) else (i+1,emit("k",i)) in
+  if j < 0 then (j,value) else
+  let next = out ++ value ++ emit("n",i) in
+  if char_at(s,j) == "}" then suffix(s,j+1,next ++ emit(tag,start))
+  else if char_at(s,j) == "," then fields(s,j+1,start,next,tag)
+  else fail(j)
 and suffix s i out =
   if char_at(s,i) == "." then
     if char_at(s,i+1) != "v" then fail(i+1)

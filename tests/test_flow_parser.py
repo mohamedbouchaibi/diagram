@@ -21,7 +21,7 @@ class ExpressionGrammar(unittest.TestCase):
             Parser('1 + 2').parse()
         with patch.dict(os.environ, {'DIAGRAM_PARSER': 'native'}), \
                 patch('flow_parser._helper', side_effect=AssertionError('unexpected helper')):
-            for source in ('[1,2]', 'match 1 with x -> x end', 'fun (n:Int) -> n', '{a=2}'):
+            for source in ('pub type A = A;', 'pub type T = A | B;'):
                 self.assertIsNone(parse(Parser(source)))
                 Parser(source).parse()
 
@@ -48,10 +48,15 @@ class NativeParser(unittest.TestCase):
 
     def compare(self, source):
         with self.subTest(source=source):
-            expected = Parser(source).parse()[1]
-            actual = parse(Parser(source))
-            self.assertIsNotNone(actual, 'unexpected fallback')
+            reference = Parser(source)
+            expected = reference.parse()
+            native = Parser(source)
+            _helper()
+            with patch.dict(os.environ, {'DIAGRAM_PARSER': 'native'}), \
+                    patch.object(Parser, 'expr', side_effect=AssertionError('reference fallback')):
+                actual = native.parse()
             self.assertEqual(actual, expected)
+            self.assertEqual(list(reference.match_sites.values()), list(native.match_sites.values()))
             stack = [(actual, expected)]
             while stack:
                 a, b = stack.pop()
@@ -95,7 +100,36 @@ class NativeParser(unittest.TestCase):
         self.compare('let rec a x=x and b y=a(y) in let rec g z=b(z) in g(1)')
         with self.assertRaisesRegex(DiagramError, 'duplicate name'):
             parse(Parser('let rec a x=x and a y=y in a'))
-        self.assertIsNone(parse(Parser('let (_,y)=(0,1) in y')))
+        self.compare('let (_,y)=(0,1) in y')
+        self.compare('let {a=(x,y),..}=r in x+y')
+
+    def test_typed_lambdas_and_ascriptions(self):
+        for source in ('fun (n:Int) -> n', '(1:Int)', '(a,b: (Int,Int))',
+                       'let id (x: [Bool]) = x in id([])',
+                       'let rec f (x:Int) y = f(x,y) in f',
+                       'fun (f: Int -> Int) (x: Int) -> f(x)',
+                       'fun (s: {p:{x:Int},y:Text}) -> s.p.x'):
+            self.compare(source)
+
+    def test_lists_records_and_updates(self):
+        for source in ('[]', '[1,2,..xs]', '[..f(1)]', '[[1,2],[],[3]]',
+                       '{x,z={a=1,b=y},y}', '{}', '{x with z=[1,2],y}',
+                       '{make(x) with a=1}.a', '[{x=1},{x=2}]',
+                       '[1,2](x)', '{ {a=1} with a=2 }'):
+            self.compare(source)
+
+    def test_match_arms_and_pattern_diagnostics(self):
+        self.compare('match xs with | [] -> 0 | [x,..rest] -> x end')
+        self.compare('match x with a::Ok(y) -> a::Ok(y) | _ -> a::Err end')
+        source = ('type T = A(Bool) | B; fun x -> match x with '
+                  'A(z) -> match z with true -> 1 end | B -> 2 | B -> 3 end')
+        expected = prepare(source, check_patterns=True)
+        self.assertEqual(len(expected.pattern_issues), 2)
+        with patch.dict(os.environ, {'DIAGRAM_PARSER':'native'}), \
+                patch.object(Parser, 'expr', side_effect=AssertionError('reference fallback')):
+            actual = prepare(source, check_patterns=True)
+        self.assertEqual(actual.expr, expected.expr)
+        self.assertEqual(actual.pattern_issues, expected.pattern_issues)
 
     def test_random_precedence(self):
         rng = random.Random(431)
@@ -106,15 +140,13 @@ class NativeParser(unittest.TestCase):
             self.compare(source)
 
     def test_repository_expressions(self):
-        accepted = set()
-        for folder in ('compiler', 'examples', 'stdlib'):
-            for path in (ROOT/folder).rglob('*.df'):
+        files = [path for folder in ('compiler', 'examples', 'stdlib')
+                 for path in (ROOT/folder).rglob('*.df')]
+        self.assertGreaterEqual(len(files), 56)
+        for path in files:
+            with self.subTest(path=path.relative_to(ROOT)):
                 _, source = split_imports(path.read_text())
-                if parse(Parser(source)) is not None:
-                    accepted.add(path.name)
-                    self.compare(source)
-        self.assertTrue({'parse_expr.df', 'lex_spans.df', 'emit_case.df',
-                         'emit_io_native.df', 'emit_scaffold_native.df'} <= accepted)
+                self.compare(source)
 
     def test_long_left_associative_chain(self):
         payload = subprocess.run([_helper()[1], 'l' + '-l'*2048],
@@ -124,7 +156,8 @@ class NativeParser(unittest.TestCase):
 
     def test_reference_diagnostics_on_malformed_or_out_of_subset_source(self):
         for source in ('x+', 'a(b,)', 'let rec f = in f', 'fun -> a', '(a,)',
-                       'if true then 1', 'a.', 'x y', '1 | 2', 'if x then else 0'):
+                       'match x with | -> x end', 'match x with _ -> end',
+                       'let (x,0)=(1,0) in x', 'a::lower', 'fun (x:) -> x', '(x:)', 'if true then 1', 'a.', 'x y', '1 | 2', '[1,]', '[..xs,2]', '{x with}', '{a,a}', '{a=2,}', 'if x then else 0'):
             with self.subTest(source=source):
                 self.assertIsNone(parse(Parser(source)))
                 with self.assertRaises(DiagramError) as expected:

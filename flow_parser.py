@@ -13,11 +13,12 @@ BOOTSTRAP = ROOT / 'bootstrap' / 'parse_expr.c'
 _building = threading.local()
 _KINDS = {
     'if': 'I', 'then': 'T', 'else': 'E', 'let': 'B', 'in': 'N', 'rec': 'R', 'and': 'D',
-    'fun': 'F', '->': 'A', '==': 'q', '!=': 'n', '<=': 'L', '>=': 'G',
+    'match': 'M', 'end': 'K', '|': 'P', '::': 'Q',
+    'with': 'W', 'fun': 'F', '->': 'A', '==': 'q', '!=': 'n', '<=': 'L', '>=': 'G',
     '++': 'C', '&&': '&', '||': '|', 'true': 'l', 'false': 'l',
-    **{c: c for c in '()=,.-+*/%<>'},
+    **{c: c for c in '()=,.-+*/%<>[]{}:'},
 }
-_EVENT = re.compile(r'([vlufgbioampdtzcwe])([0-9]{1,10});')
+_EVENT = re.compile(r'([vlufgbioampdtzcwexyshjknqMVTP])([0-9]{1,10});')
 
 
 def kinds(tokens):
@@ -49,14 +50,26 @@ def _helper():
 
 def decode(parser, stream, payload):
     """Reconstruct the syntax tree iteratively, preserving source offsets."""
+    from functional import structural_pattern
+    base_index = parser.i
+    matches = []
     stack = []
     tokens = parser.ts
     cursor = 0
     invalid = 'invalid Diagram parser event stream'
-    arities = {'v': 0, 'l': 0, 'u': 0, 'w': 0, 'c': 1, 'e': 1, 'm': 1, 'd': 1, 'f': 1,
-               'b': 2, 'g': 1, 'z': 2, 't': 2, 'o': 2, 'a': 2, 'p': 2, 'i': 3}
-    expected = {'l': 'l', 'v': 'v', 'd': 'v', 'f': 'v', 'b': 'v', 'g': 'v', 'z': 'B', 't': 'B',
-                'u': '(', 'w': '(', 'c': '(', 'p': '(', 'i': 'I', 'm': '-', 'o': 'qn<>LG+-C*/%&|'}
+    arities = {
+        **dict.fromkeys('shkvluwV', 0),
+        **dict.fromkeys('qnxycemdfgT', 1),
+        **dict.fromkeys('MjbztoapP', 2),
+        'i': 3,
+    }
+    expected = {
+        **dict.fromkeys('Vknvdbg', 'v'),
+        **dict.fromkeys('uwcpP', '('),
+        'M': 'M', 's': '[', 'h': '{', 'j': '{', 'y': '.', 'l': 'l',
+        'f': 'v(', 'z': 'B', 't': 'B', 'i': 'I', 'm': '-', 'T': ':',
+        'o': 'qn<>LG+-C*/%&|',
+    }
     while cursor < len(payload):
         event = _EVENT.match(payload, cursor)
         if event is None:
@@ -66,9 +79,70 @@ def decode(parser, stream, payload):
         if (index >= len(stream) or len(stack) < arities[tag] or
                 (tag in expected and stream[index] not in expected[tag])):
             raise DiagramError(invalid)
+        index += base_index
         token = tokens[index]
         start = index
-        if tag == 'v':
+        if tag == 'q':
+            pattern = read_fragment(parser, index, parser.pattern, '->')
+            if pattern is None:
+                return None
+            body = stack.pop()[0]
+            stack.append((('#arm', pattern, body), index))
+            continue
+        if tag == 'M':
+            arms = []
+            offsets = []
+            while stack and stack[-1][0][0] == '#arm' and stack[-1][1] > index:
+                arm, position = stack.pop()
+                arms.append(arm[1:])
+                offsets.append(parser.offsets[position])
+            if not arms or not stack:
+                raise DiagramError(invalid)
+            value = stack.pop()[0]
+            node = parser.mark(('match', value, tuple(reversed(arms))), index)
+            matches.append((node, list(reversed(offsets))))
+            stack.append((node, index))
+            continue
+        if tag in ('x', 'y', 'n'):
+            value = stack.pop()[0]
+            stack.append((('#field' if tag == 'n' else '#item', tag, value), index))
+            continue
+        if tag == 's':
+            items = []
+            tail = None
+            while stack and stack[-1][0][0] == '#item' and stack[-1][1] > index:
+                _, kind, value = stack.pop()[0]
+                if kind == 'y':
+                    if items or tail is not None:
+                        raise DiagramError(invalid)
+                    tail = value
+                else:
+                    items.append(value)
+            node = ('list', tuple(reversed(items)), tail)
+        elif tag in ('h', 'j'):
+            fields = []
+            seen = set()
+            while stack and stack[-1][0][0] == '#field' and stack[-1][1] > index:
+                field, key = stack.pop()
+                label = tokens[key]
+                if label in seen:
+                    # Reparse for the first duplicate in source order.
+                    return None
+                seen.add(label)
+                fields.append((label, field[2]))
+            values = tuple(reversed(fields))
+            if tag == 'h':
+                node = ('record', values)
+            else:
+                if not fields or not stack:
+                    raise DiagramError(invalid)
+                node = ('update', stack.pop()[0], values)
+        elif tag == 'V':
+            if (index+2 >= len(tokens) or tokens[index+1] != '::' or
+                    not tokens[index+2][0].isupper()):
+                return None
+            node = ('var', token+'::'+tokens[index+2])
+        elif tag in ('v', 'k'):
             node = ('var', token)
         elif tag == 'l':
             node = ('lit', int(token) if token.isdigit() else json.loads(token))
@@ -79,13 +153,24 @@ def decode(parser, stream, payload):
             continue
         elif tag == 'e':
             node, start = stack.pop()
+            if node[0] == 'annotate' and not hasattr(node, 'offset'):
+                start = index
         elif tag in ('u', 'w'):
             node = ('lit', None)
         elif tag == 'm':
             node = ('app', ('var', '#operator:neg'), stack.pop()[0])
+        elif tag == 'T':
+            annotation = read_fragment(parser, index+1, parser.ty, ')')
+            if annotation is None:
+                return None
+            stack.append((('annotate', stack.pop()[0], annotation), index))
+            continue
         elif tag == 'f':
-            node = ('lam', token, stack.pop()[0])
-            if index and stream[index-1] == 'F':
+            parameter = read_fragment(parser, index, parser.parameter)
+            if parameter is None:
+                return None
+            node = parser.lambdas([parameter], stack.pop()[0])
+            if index > base_index and tokens[index-1] == 'fun':
                 start = index - 1
         elif tag == 'g':
             node = ('#binding', token, stack.pop()[0])
@@ -115,38 +200,53 @@ def decode(parser, stream, payload):
             left, first = stack.pop()
             if tag == 'b':
                 start = index - 1
-                if start < 0 or stream[start] != 'B':
+                if start < base_index or tokens[start] != 'let':
                     raise DiagramError(invalid)
                 node = ('let', token, left, right, False)
             elif tag == 't':
-                if stream[index:index+7] != 'B(v,v)=':
-                    raise DiagramError(invalid)
-                a, b = tokens[index+2], tokens[index+4]
-                if a[0].isupper() or b[0].isupper() or '_' in (a, b):
+                pattern = read_fragment(parser, index+1, parser.pattern, '=')
+                if pattern is None or not structural_pattern(pattern):
                     return None
-                node = ('let_pattern', ('pair', ('bind', a), ('bind', b)), left, right)
+                node = ('let_pattern', pattern, left, right)
             elif tag == 'a':
                 start = first
                 node = ('app', left, right)
-            elif tag == 'p':
+            elif tag in ('p', 'P'):
                 node = ('pair', left, right)
             else:
                 node = parser.binary_node(index, left, right)
         # The reference marks only the outermost application in a chain.
         # Curried parameters and the implicit Unit in f() are synthetic.
-        if tag not in ('a', 'd', 'w', 'g') and (tag != 'f' or start != index):
+        if tag not in ('a', 'd', 'w', 'g', 'k', 'P') and (tag != 'f' or start != index):
             node = parser.mark(node, start)
         stack.append((node, start))
-    if len(stack) != 1 or stack[0][0][0] == '#binding':
+    if len(stack) != 1 or stack[0][0][0].startswith('#'):
         raise DiagramError(invalid)
+    for node, offsets in matches:
+        parser.match_sites[id(node)] = node.offset, offsets
+        parser.match_nodes.append(node)
     return stack[0][0]
+
+
+def read_fragment(parser, index, parse_fragment, separator=None):
+    original = parser.i
+    try:
+        parser.i = index
+        value = parse_fragment()
+        if separator:
+            parser.expect(separator)
+        return value
+    except DiagramError:
+        return None
+    finally:
+        parser.i = original
 
 
 def parse(parser):
     """Leave the parser untouched when the reference frontend is needed."""
     if getattr(_building, 'active', False):
         return None
-    stream = kinds(parser.ts[:-1])
+    stream = kinds(parser.ts[parser.i:-1])
     if not stream:
         return None
     from flow_native_bootstrap import _fragment, NativeHelperTimeout, NativeTextMemoryError
